@@ -552,10 +552,11 @@ async function refreshYtChannels() {
     const row  = el("div", "yt-item");
     const main = el("div", "yt-item-main");
     main.appendChild(el("div", "yt-item-title", names[id] || id));
+    // Only two values can be stored: your block, or a channel the tracker saw
+    // was Japanese ("not Japanese" is never remembered — see yt-track.js).
     main.appendChild(el("div", "yt-item-sub",
       rule === NEVER ? "Never counts — your rule"
-      : rule === "ja" ? "Counts when YouTube can't tell"
-                      : "Doesn't count when YouTube can't tell"));
+                     : "Japanese — counts when YouTube can't tell"));
     row.appendChild(main);
 
     if (rule === NEVER) {

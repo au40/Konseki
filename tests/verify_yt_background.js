@@ -476,5 +476,33 @@ function reset(rollover) {
     'pruning the ledger must not touch the counter');
   console.log('  ok  the ledger keeps today and yesterday only');
 
+  // --- 17. channel memory is Japanese channels only ----------------------------
+  // "Not Japanese" used to be remembered too and was most of the popup's list.
+  // The cleanup drops it (and the names that went with it) and keeps both kinds
+  // of entry that still mean something: a Japanese channel, and your block.
+  const { ytForgetNonJapaneseChannels } = sandbox;
+  reset(0);
+  store.ytChannelVerdicts = { UCja: 'ja', UCen: 'other', UCblock: 'never' };
+  store.ytChannelNames    = { UCja: 'JA', UCen: 'EN', UCblock: 'Block', UCgone: 'Gone' };
+  await ytForgetNonJapaneseChannels();
+  assert.deepStrictEqual(store.ytChannelVerdicts, { UCja: 'ja', UCblock: 'never' },
+    'only Japanese channels and blocks should survive');
+  assert.deepStrictEqual(store.ytChannelNames, { UCja: 'JA', UCblock: 'Block' },
+    'names should go with the channels they named');
+
+  // It runs on every background start, so a clean cache must cost a read, not a
+  // write -- every write fires storage.onChanged in every YouTube tab.
+  const local = sandbox.browser.storage.local;
+  const realSet = local.set;
+  let writes = 0;
+  local.set = (o) => { writes++; return realSet(o); };
+  try {
+    await ytForgetNonJapaneseChannels();
+  } finally {
+    local.set = realSet;
+  }
+  assert.strictEqual(writes, 0, 'an already-clean cache must not be rewritten');
+  console.log('  ok  stored "not Japanese" channels are cleared, Japanese ones and blocks kept');
+
   console.log('\nbackground.js YouTube day counter + posting: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });

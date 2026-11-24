@@ -239,13 +239,33 @@ table still gets one pooled `title='YouTube'` row per logical day per device, an
 reading per-video data alongside it would double-count. If you want per-video
 data on the desktop, that is a schema decision, not a wiring one.
 
-The channel cache (`ytChannelVerdicts`) gained a third value, `"never"`, checked
-**above** the ASR rung rather than below it — the one rung that can overrule a
-correct `ja` verdict, which is what a translation channel needs. The two original
-values are observations the tracker may revise; `"never"` is the user's rule, so
-`rememberChannel` (the automatic write-back, which fires on every settled ASR
-verdict) **must refuse to overwrite it**. Without that guard the next video from
-a blocked channel silently unblocks it.
+The channel cache (`ytChannelVerdicts`) holds exactly two values. `"ja"` is an
+observation — the channel was Japanese the last time ASR could tell — consulted
+only when a video has no ASR track (live streams, mostly). **"Not Japanese" is
+never stored**: a non-Japanese verdict, or a chip click to "never count",
+*forgets* the channel instead. It used to store `"other"`, which ended up being
+most of the cache and filled the popup's list with channels that were never
+going to count, while buying nothing — an uncaptioned video from such a channel
+doesn't count unless clicked either way. `ytForgetNonJapaneseChannels` in
+[background.js](ext/background.js) clears any left from before, on every
+background start (it writes only when it finds one), and `languageVerdict`
+ignores a stray `"other"` in the meantime.
+
+The second value, `"never"`, is checked **above** the ASR rung rather than below
+it — the one rung that can overrule a correct `ja` verdict, which is what a
+translation channel needs. `"ja"` is the tracker's to revise; `"never"` is the
+user's rule, so `rememberChannel` (the automatic write-back, which fires on every
+settled ASR verdict) **must refuse to overwrite it**. Without that guard the next
+video from a blocked channel silently unblocks it.
+
+`rememberChannel` must also **write only when the cache actually changes**.
+Firefox fires `storage.onChanged` on every `set`, changed or not, and
+`watchStorage` reclassifies on a cache change — which calls `rememberChannel`
+again. Its old unconditional write made that an endless loop in every YouTube
+tab; the background's storage work queued behind it, so the chip kept counting
+while the day total, the popup and the channel list stalled. `verify_yt.js` pins
+this with a Firefox-shaped `onChanged` stub — the default stub there doesn't fire
+on `set`, which is how the loop shipped.
 
 Songs get the same treatment for the same reason — a Japanese song's ASR verdict
 is a correct `ja`, so the rule has to sit above it. `classifyNow` in
@@ -256,9 +276,9 @@ those, in two tiers: YouTube's own label (`" - Topic"` auto-channels, or a
 uploader's "Music" category, or a fan-upload type, only **asks** on the chip.
 `MUSIC_VIDEO_TYPE_PODCAST_EPISODE` is deliberately not music. **Nothing a song
 teaches reaches the channel cache** — neither the automatic write-back
-(`cacheable` is forced false) nor a chip click — because an `other` learned from
-one English cover would stop that channel's uncaptioned Japanese talk streams
-counting. Whether `musicVideoType` and the microformat category actually arrive
+(`cacheable` is forced false) nor a chip click — because a `ja` from a song isn't
+evidence about the channel, and one English cover would forget a singer whose
+uncaptioned Japanese talk streams should keep counting. Whether `musicVideoType` and the microformat category actually arrive
 on youtube.com after an in-page navigation is unverified; the `ytDebug` probe
 logs both raw, and an absent field just means that tier never fires.
 

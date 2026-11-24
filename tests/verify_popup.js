@@ -295,6 +295,21 @@ async function pressLog(ctx) {
       const off = names.filter(n => pop[n] !== app[n]).map(n => `${n} ${pop[n]} ≠ ${app[n]}`);
       check(`${mode}: every shared token matches ui.css`, off, []);
     }
+
+    // The two on-page chips carry the Dark palette as a CHIP_COLORS object for
+    // the same reason the popup copies it, and drift the same way. Each key is
+    // a ui.css token name without its "--".
+    for (const file of ['yt-track.js', 'timer-overlay.js']) {
+      const js = fs.readFileSync(path.join(SRC, file), 'utf8');
+      const m  = js.match(/const CHIP_COLORS = \{([^}]*)\}/);
+      if (!m) { check(`${file} defines CHIP_COLORS`, false, true); continue; }
+      const chip = {};
+      for (const e of m[1].matchAll(/(\w+):\s*"(#[0-9A-Fa-f]{6})"/g)) chip[`--${e[1]}`] = e[2].toLowerCase();
+      check(`${file}: chip carries the core colours`, Object.keys(chip).length >= 8, true);
+      const off = Object.keys(chip).filter(n => chip[n] !== appDark[n])
+        .map(n => `${n} ${chip[n]} ≠ ${appDark[n]}`);
+      check(`${file}: chip colours match ui.css Dark`, off, []);
+    }
   }
 
   console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);

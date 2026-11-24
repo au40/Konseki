@@ -229,7 +229,15 @@ function musicFromResponse(r) {
 
 // ── Channel verdict cache ────────────────────────────────────────────────────
 // Most immersion is repeat channels, so this becomes the hot path quickly and
-// rescues videos whose ASR is disabled (music, some channels).
+// rescues videos whose ASR is disabled (live streams, some channels).
+//
+// JAPANESE CHANNELS ONLY. It used to remember every channel it judged, "not
+// Japanese" included, and nearly everything it learned was that: the popup's
+// list filled with channels that were obviously never Japanese. Those entries
+// bought almost nothing — an uncaptioned video from a non-Japanese channel
+// already doesn't count unless you click, so all "other" did was skip the
+// question. Now a non-Japanese verdict FORGETS the channel rather than storing
+// that, and background.js clears any "other" left from before.
 
 const CACHE_KEY = "ytChannelVerdicts";
 const NAMES_KEY = "ytChannelNames"; // channelId → channel name, for the popup's list
@@ -239,9 +247,9 @@ let channelCache = {};
 let DEBUG = false;
 
 // ── "never" — a rule, not a remembered guess ─────────────────────────────────
-// The two original cache values are OBSERVATIONS: "last time we had to guess
-// about this channel, here's what we decided". They are consulted only when the
-// ASR track is missing, and the ASR verdict overwrites them.
+// The automatic value, "ja", is an OBSERVATION: "this channel was Japanese last
+// time we could tell". It is consulted only when the ASR track is missing, and
+// the next ASR verdict confirms or forgets it.
 //
 // "never" is different in kind. It is the user saying this channel doesn't
 // count, and it has to beat a CORRECT ASR verdict — the case it exists for is a
@@ -315,20 +323,44 @@ function watchStorage() {
   } catch {}
 }
 
-// The AUTOMATIC writer: fires on every settled ASR verdict, recording what we
-// decided so a later video from the same channel doesn't have to guess.
+// The AUTOMATIC writer: fires on every settled ASR verdict, so a later
+// uncaptioned video from a Japanese channel doesn't have to guess. A Japanese
+// verdict remembers the channel; anything else forgets it (see the cache note
+// above — "not Japanese" is never stored).
 //
 // It must never overwrite a "never" rule. It runs on every video, so without
 // this guard the next thing you watched from a blocked channel would silently
 // unblock it — and the failure would look like the block having never saved.
+//
+// And it must only write when the cache actually changes. Firefox fires
+// storage.onChanged on EVERY set, changed or not, and watchStorage reclassifies
+// on that — which lands right back here. An unconditional write made that a
+// loop that never ends: every page with a settled ASR verdict rewrote the whole
+// cache as fast as storage could take it, every other YouTube tab joined in,
+// and the background's own reads and writes queued behind the flood. The chip
+// kept counting (the page holds its seconds until the background answers) while
+// the day total, the popup and the channel list all stalled.
 async function rememberChannel(channelId, isJa, name) {
   if (!channelId) return;
-  if (channelCache[channelId] === NEVER) return;
-  channelCache[channelId] = isJa ? "ja" : "other";
+  const prev = channelCache[channelId];
+  if (prev === NEVER) return;
+
+  if (isJa) {
+    if (prev !== "ja") {
+      channelCache[channelId] = "ja";
+      await saveChannelCache();
+    }
+    rememberChannelName(channelId, name);
+  } else if (prev !== undefined) {
+    delete channelCache[channelId];
+    await saveChannelCache();
+  }
+}
+
+async function saveChannelCache() {
   try {
     await browser.storage.local.set({ [CACHE_KEY]: channelCache });
   } catch {}
-  rememberChannelName(channelId, name);
 }
 
 // Names live in their own map rather than inside the verdict, so the cache keeps
@@ -393,10 +425,10 @@ function classifyNow(expectedId) {
   if (!music) return lang;
 
   // Only the uploader says Music, so ask. Two rules ride with it:
-  //  - Nothing a song teaches goes in the channel cache. An `other` learned from
-  //    one English cover would stop that channel's uncaptioned Japanese talk
-  //    streams from counting, and a `ja` from a song isn't evidence about them
-  //    either.
+  //  - Nothing a song teaches goes in the channel cache. A `ja` from a song
+  //    isn't evidence about the rest of the channel, and one English cover
+  //    would forget a singer whose uncaptioned Japanese talk streams should
+  //    keep counting.
   //  - There's no question unless the video would otherwise have counted, or
   //    been asked about. "Not Japanese" already answers it.
   lang.cacheable = false;
@@ -430,9 +462,10 @@ function languageVerdict(resp, meta) {
     };
   }
 
-  const cached = meta.channelId && channelCache[meta.channelId];
-  if (cached) {
-    return { verdict: cached, reason: "channel remembered", meta, settled: true };
+  // "ja" only. A leftover "other" from before the cache went Japanese-only is
+  // ignored here rather than trusted, whether or not the cleanup has run yet.
+  if (meta.channelId && channelCache[meta.channelId] === "ja") {
+    return { verdict: "ja", reason: "channel remembered", meta, settled: true };
   }
 
   // Unsettled, but the response we read was VALIDATED — so "no tracks" is a
@@ -471,6 +504,7 @@ const state = {
   secs:       0,
   lastTick:   0,
   announceUntil: 0,
+  navAt:      0,        // when this video was navigated to — see CHECK_QUIET_MS
   gateWhy:    "",
 };
 
@@ -720,9 +754,56 @@ async function flushAndPost() {
 // Shares the visual language of timer-overlay.js (the stopwatch chip) but keeps
 // its own position key, so the two features stay independent. It announces on a
 // new video, then settles into the live timer.
+//
+// It is drawn like the popup's YouTube row, in the app's Dark theme: a state
+// dot, the time in the display face with tabular digits, and at most a word or
+// two. State is carried by the DOT, never by fading the chip — a faded chip over
+// a bright page couldn't be read, and five opacity levels couldn't be told apart.
+//
+//   live     green, with the popup's halo   counting
+//   loading  green ring                     playing, YouTube still spinning up
+//   stopped  amber                          paused or muted
+//   ask      blue, blue edge                needs a click to decide
+//   idle     grey                           not counting / still checking
+
+// Konseki's Dark theme — src/ui.css :root, the same values popup.html copies.
+// tests/verify_popup.js checks these against ui.css, so a retune there fails
+// until it is copied here AND into timer-overlay.js.
+const CHIP_COLORS = {
+  card:    "#141518",
+  grid:    "#24262B",
+  text:    "#E7E8EB",
+  dim:     "#8C9099",
+  muted:   "#5D616A",
+  success: "#6FCFAE",
+  warn:    "#E9A86F",
+  accent:  "#8EA6FF",
+};
+const CHIP_FONT         = '"Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif';
+const CHIP_FONT_DISPLAY = '"Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif';
+
+function withAlpha(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+}
+
+const C = CHIP_COLORS;
+const DOTS = {
+  live:    { background: C.success,     boxShadow: `0 0 0 3px ${withAlpha(C.success, 0.18)}` },
+  loading: { background: "transparent", boxShadow: `inset 0 0 0 1.5px ${C.success}` },
+  stopped: { background: C.warn,        boxShadow: "none" },
+  ask:     { background: C.accent,      boxShadow: "none" },
+  idle:    { background: C.muted,       boxShadow: "none" },
+};
+
+// A new video shows its verdict this fast on most loads, so "Checking…" waits
+// this long before it appears — otherwise every navigation flashed it for a
+// fraction of a second between the old state and the new one.
+const CHECK_QUIET_MS = 600;
 
 const POS_KEY = "ytOverlayPos";
 let chip = null, dragging = false, didDrag = false, offsetX = 0, offsetY = 0;
+let chipDot = null, chipTime = null, chipText = null;
 
 function buildChip() {
   if (chip) return chip;
@@ -730,33 +811,50 @@ function buildChip() {
   chip.id = "__konseki-yt-chip";
   Object.assign(chip.style, {
     position:       "fixed",
-    // Sits BELOW the stopwatch overlay's default 12px, not on it. The two chips
-    // are styled identically and keep separate position keys (`overlayPos` vs
-    // POS_KEY), so at the same default they stacked pixel-on-pixel: the
-    // stopwatch, appended later at the same z-index, painted on top and ate the
-    // pointer events — which made this chip's click-to-override, including the
-    // "click to count" prompt, unreachable underneath it.
-    top:            "52px",
+    // Below the stopwatch overlay's default 12px, not on it. The two chips keep
+    // separate position keys (`overlayPos` vs POS_KEY), so at the same default
+    // they stacked pixel-on-pixel: the stopwatch, appended later at the same
+    // z-index, painted on top and ate the pointer events — which made this
+    // chip's click-to-override unreachable underneath it. 64px rather than the
+    // old 52 also clears YouTube's 56px top bar instead of straddling its edge.
+    top:            "64px",
     right:          "12px",
     zIndex:         "2147483647",
-    // Same palette as timer-overlay.js — the tracker's --surface / --text /
-    // --accent. The two chips are meant to be indistinguishable apart from
-    // position, so change both together.
-    background:         "rgba(28, 28, 40, 0.86)",
-    color:              "#E8E8F0",
-    fontFamily:         "monospace",
-    fontSize:           "13px",
-    padding:            "5px 11px",
-    borderRadius:       "20px",
-    pointerEvents:      "auto",
-    userSelect:         "none",
-    backdropFilter:     "blur(6px)",
-    border:             "1px solid rgba(91, 140, 255, 0.28)",
-    boxShadow:          "0 6px 20px rgba(0, 0, 0, 0.4)",
-    letterSpacing:      "0.05em",
-    cursor:             "grab",
-    transition:         "opacity 0.3s",
+    display:        "flex",
+    alignItems:     "center",
+    gap:            "7px",
+    background:     C.card,
+    color:          C.text,
+    border:         `1px solid ${C.grid}`,
+    borderRadius:   "999px",
+    padding:        "5px 12px 5px 10px",
+    fontFamily:     CHIP_FONT,
+    fontSize:       "13px",
+    lineHeight:     "18px",
+    whiteSpace:     "nowrap",
+    boxShadow:      "0 6px 18px rgba(0, 0, 0, 0.45)",
+    pointerEvents:  "auto",
+    userSelect:     "none",
+    // Clicking is the main thing you do to it; dragging still works, and shows
+    // the grabbing hand while it happens.
+    cursor:         "pointer",
+    transition:     "border-color 0.15s",
   });
+
+  chipDot = document.createElement("span");
+  Object.assign(chipDot.style, {
+    width: "7px", height: "7px", borderRadius: "50%", flex: "none",
+    transition: "background 0.15s, box-shadow 0.15s",
+  });
+  chipTime = document.createElement("span");
+  Object.assign(chipTime.style, {
+    fontFamily: CHIP_FONT_DISPLAY, fontVariantNumeric: "tabular-nums",
+    fontWeight: "500", letterSpacing: "-0.01em",
+  });
+  chipText = document.createElement("span");
+  chip.appendChild(chipDot);
+  chip.appendChild(chipTime);
+  chip.appendChild(chipText);
   document.documentElement.appendChild(chip);
 
   browser.storage.local.get(POS_KEY).then(got => {
@@ -790,7 +888,7 @@ function buildChip() {
     if (!dragging) return;
     dragging = false;
     try { chip.releasePointerCapture(e.pointerId); } catch {}
-    chip.style.cursor = "grab";
+    chip.style.cursor = "pointer";
     if (didDrag) {
       const r = chip.getBoundingClientRect();
       browser.storage.local.set({ [POS_KEY]: { left: r.left, top: r.top } }).catch(() => {});
@@ -804,16 +902,28 @@ function buildChip() {
   return chip;
 }
 
-// Click cycles auto → count anyway → never count → auto, and remembers the
-// channel. Ambiguity gets surfaced rather than threshold-tuned.
+// Click cycles count anyway → never count → auto. "Count anyway" remembers the
+// channel as Japanese; "never count" forgets it. Ambiguity gets surfaced rather
+// than threshold-tuned.
+//
+// A video the tracker is ALREADY counting skips "count anyway" and goes straight
+// to off. Through the full cycle, the first click on a counting video changed
+// nothing you could see, and the second turned it off — so stopping one took two
+// clicks, the first of which looked broken. Skipping it loses nothing: forcing a
+// count on a video that's counting anyway is a no-op, and its one side effect
+// (remembering the channel) the ASR verdict has already done.
 //
 // Except on a song: a click there is about THIS song. Written to the channel it
-// would decide every other video from it — "off" on one cover and a singer's
-// uncaptioned talk streams stop counting.
+// would decide every other video from it — "off" on one cover would forget a
+// singer whose uncaptioned talk streams should keep counting.
+function nextOverride() {
+  if (state.override === null) return tracking() ? false : true;
+  if (state.override === true) return false;
+  return null;
+}
+
 function cycleOverride() {
-  if (state.override === null)       state.override = true;
-  else if (state.override === true)  state.override = false;
-  else                               state.override = null;
+  state.override = nextOverride();
 
   if (state.override !== null && !state.music) {
     rememberChannel(state.channelId, state.override, state.channel);
@@ -822,23 +932,45 @@ function cycleOverride() {
   render();
 }
 
+// 12:34 under an hour, 1:02:03 over it. The leading "00:" was noise on the
+// chip, where most days are measured in minutes.
 function formatTime(total) {
   const s = Math.floor(total);
-  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
-    .map(v => String(v).padStart(2, "0")).join(":");
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const pad = v => String(v).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
 }
-
 
 // The per-video reading the chip used to show, plus the verdict — kept where it
 // costs no width. The day total is labelled "this device" because that's what it
 // is: this machine's row for the logical day, not the app's total for the day.
+// The last line says what a click does next, since nothing on the chip itself
+// does in most states.
 function tooltip() {
   const lines = [
     `Today, this device: ${formatTime(dayTotal())}`,
     `This video: ${formatTime(state.secs)}`,
   ];
   if (state.reason)  lines.push(state.reason);
+  const next = nextOverride();
+  lines.push(next === true  ? "Click to count this video"
+           : next === false ? "Click to stop counting this video"
+           :                  "Click to go back to automatic");
   return lines.join("\n");
+}
+
+// Every state is one call: which dot, and what goes beside it. `time` is a
+// number of seconds or null; `text` is a word or two, dim unless told otherwise.
+function paint(kind, { time = null, timeColor = C.text, text = "", textColor = C.dim, ask = false } = {}) {
+  chip.dataset.state = kind;
+  Object.assign(chipDot.style, DOTS[kind]);
+  chipTime.textContent   = time === null ? "" : formatTime(time);
+  chipTime.style.display = time === null ? "none" : "";
+  chipTime.style.color   = timeColor;
+  chipText.textContent   = text;
+  chipText.style.display = text ? "" : "none";
+  chipText.style.color   = textColor;
+  chip.style.borderColor = ask ? withAlpha(C.accent, 0.55) : C.grid;
 }
 
 function render() {
@@ -863,27 +995,29 @@ function render() {
   el.title = tooltip();
 
   if (Date.now() < state.announceUntil && tracking()) {
-    el.textContent    = "● Tracking — 日本語";
-    el.style.opacity  = "1";
-    el.style.color    = "#4ECBA0";   // tracker --success
+    paint("live", { text: "Counting · 日本語", textColor: C.success });
     return;
   }
-  el.style.color = "#E8E8F0";        // tracker --text
 
   // Still polling. Deliberately NOT the ask prompt — showing "click to count"
   // while we're merely waiting reads as a verdict and invites a click that
-  // wasn't needed.
+  // wasn't needed. For the first moment it just holds the day's figure on a
+  // grey dot, which is what most loads resolve inside.
   if (state.checking && state.override === null) {
-    el.textContent   = "⋯ checking…";
-    el.style.opacity = "0.5";
+    if (Date.now() - state.navAt < CHECK_QUIET_MS) {
+      paint("idle", { time: dayTotal(), timeColor: C.dim });
+    } else {
+      paint("idle", { text: "Checking…" });
+    }
     return;
   }
 
   if (state.verdict === "unknown" && state.override === null) {
-    el.textContent   = state.music === "maybe"
-      ? "? music — click to count"
-      : "? Japanese — click to count";
-    el.style.opacity = "0.7";
+    paint("ask", {
+      text: state.music === "maybe" ? "music — click to count" : "Click to Count",
+      textColor: C.text,
+      ask: true,
+    });
     return;
   }
 
@@ -892,11 +1026,12 @@ function render() {
     // about the audio — the whole point of the rule is that the audio is
     // Japanese and it still shouldn't count — and a chip that misreports its
     // reason is how you stop believing the chip. A song is the same case.
-    el.textContent   = state.override === false ? "— off (click to re-enable)"
-      : state.blocked             ? "— channel off"
-      : state.music === "sure"    ? "— music"
-      : "— not Japanese";
-    el.style.opacity = "0.55";
+    paint("idle", {
+      text: state.override === false ? "Off for this video"
+          : state.blocked            ? "Channel off"
+          : state.music === "sure"   ? "Music"
+          :                            "Not Japanese",
+    });
     return;
   }
 
@@ -907,18 +1042,15 @@ function render() {
   if (gate.ok && stalled) {
     // Playing by every other measure, but the playhead isn't moving — YouTube is
     // spinning up. The frozen number IS the evidence that the wait isn't being
-    // counted; the glyph says why it's frozen rather than leaving it looking stuck.
-    el.textContent   = "⧗ " + formatTime(dayTotal());
-    el.style.opacity = "0.65";
+    // counted; the hollow dot says why it's frozen rather than leaving it
+    // looking stuck.
+    paint("loading", { time: dayTotal() });
   } else if (gate.ok) {
-    el.textContent   = "⏱ " + formatTime(dayTotal());
-    el.style.opacity = "1";
+    paint("live", { time: dayTotal() });
   } else if (gate.why === "muted") {
-    el.textContent   = "🔇 muted";
-    el.style.opacity = "0.65";
+    paint("stopped", { time: dayTotal(), timeColor: C.dim, text: "· muted" });
   } else {
-    el.textContent   = "⏸ " + formatTime(dayTotal());
-    el.style.opacity = "0.65";
+    paint("stopped", { time: dayTotal(), timeColor: C.dim });
   }
 }
 
@@ -1090,6 +1222,7 @@ function onNavigate() {
   state.secs          = 0;
   state.lastTick      = 0;
   state.announceUntil = 0;
+  state.navAt         = Date.now();
 
   if (!id) { state.checking = false; hideChip(); return; }
 

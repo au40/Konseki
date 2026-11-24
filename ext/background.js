@@ -483,6 +483,39 @@ async function ytPostCycle() {
 ytPostCycle();
 setInterval(ytPostCycle, YT_POST_MS);
 
+// ── Channel memory is Japanese channels only ─────────────────────────────────
+// yt-track.js used to remember every channel it judged, "not Japanese" included,
+// and those entries were most of the popup's list. It no longer writes them;
+// this clears what's left, and their names with them.
+//
+// Runs on every background start rather than once behind a flag: it writes only
+// when it finds something, so after the first clean run it's a single read. That
+// also makes it self-healing — a YouTube tab loaded before the first run still
+// holds the old map in memory, and could write it back once; the next start
+// clears that too, and yt-track.js ignores "other" in the meantime.
+//
+// Lives here, not in yt-track.js, so it runs the moment the extension loads —
+// before the popup's list is next opened, not when a YouTube tab happens to.
+async function ytForgetNonJapaneseChannels() {
+  try {
+    const got   = await browser.storage.local.get(["ytChannelVerdicts", "ytChannelNames"]);
+    const cache = got.ytChannelVerdicts || {};
+    const names = got.ytChannelNames    || {};
+    let changed = false;
+    for (const id of Object.keys(cache)) {
+      if (cache[id] !== "ja" && cache[id] !== "never") { delete cache[id]; changed = true; }
+    }
+    for (const id of Object.keys(names)) {
+      if (!(id in cache)) { delete names[id]; changed = true; }
+    }
+    if (changed) {
+      await browser.storage.local.set({ ytChannelVerdicts: cache, ytChannelNames: names });
+    }
+  } catch {}
+}
+
+ytForgetNonJapaneseChannels();
+
 // Granting site access doesn't retroactively load the content script into tabs
 // that are already open — without this, allowing YouTube from the popup appears
 // to do nothing until every tab is reloaded. Injecting is safe on a tab that

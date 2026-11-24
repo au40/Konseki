@@ -45,14 +45,21 @@ function playerResp() {
 
 // --- minimal browser stubs ---------------------------------------------------
 const noop = () => {};
+// The chip is a dot, a time and a label in child spans, so textContent reads
+// through to the children the way the DOM's does.
 function fakeEl() {
   return {
-    style: {}, id: '', textContent: '',
+    style: {}, dataset: {}, id: '', _text: '', children: [],
     offsetWidth: 100, offsetHeight: 24,
     addEventListener: noop, remove: noop,
     setPointerCapture: noop, releasePointerCapture: noop,
     getBoundingClientRect: () => ({ left: 0, top: 0 }),
     getAttribute: () => null,
+    appendChild(c) { this.children.push(c); return c; },
+    get textContent() {
+      return this.children.length ? this.children.map(c => c.textContent).join('') : this._text;
+    },
+    set textContent(v) { this._text = String(v); this.children = []; },
   };
 }
 
@@ -165,8 +172,20 @@ check('no tracks, kana title',   { title: '日本語の動画' },              '
 rememberChannel('UCtest', true);
 check('cached channel, no ASR', { title: 'no captions', channelId: 'UCtest' }, 'ja', /remembered/);
 
+// Japanese channels only. "Not Japanese" used to be remembered too, and it was
+// most of what the cache held -- channels that were never going to count.
+const cacheOf = (id) => vm.runInContext(`channelCache[${JSON.stringify(id)}]`, ctx);
 rememberChannel('UCnope', false);
-check('cached non-ja channel',  { title: 'nope', channelId: 'UCnope' }, 'other', /remembered/);
+assert.strictEqual(cacheOf('UCnope'), undefined, 'a non-Japanese verdict must not be remembered');
+check('non-ja channel is not remembered', { title: 'nope', channelId: 'UCnope' }, 'unknown', /no ASR/);
+
+rememberChannel('UCflip', true);
+rememberChannel('UCflip', false);
+assert.strictEqual(cacheOf('UCflip'), undefined, 'a non-Japanese verdict must forget a remembered channel');
+console.log('  ok  a non-Japanese verdict forgets the channel instead of storing it');
+
+vm.runInContext("channelCache['UCstale'] = 'other';", ctx);
+check('a leftover "other" is ignored', { title: 'old', channelId: 'UCstale' }, 'unknown', /no ASR/);
 
 check('ASR beats stale cache',
   { tracklist: [asr('en')], channelId: 'UCtest' }, 'other', /ASR en/);
@@ -174,8 +193,8 @@ check('ASR beats stale cache',
 // --- 3b. "never" -- your rule, the one rung above ASR -------------------------
 // The case it exists for is a translation channel: the audio genuinely IS
 // Japanese and the ASR verdict is correct, but what you are actually doing is
-// reading the English subtitles on screen. The two ordinary cache values are
-// consulted only when ASR is silent, so neither can express that -- which is why
+// reading the English subtitles on screen. A remembered "ja" is consulted only
+// when ASR is silent, so it can't express that -- which is why
 // clicking the chip to "never count" never stuck on a channel with captions.
 vm.runInContext("channelCache['UCtrans'] = 'never';", ctx);
 check('never beats a correct ASR ja verdict',
@@ -484,12 +503,12 @@ tick(0);                                  // stall
 draw();
 assert.ok(sandbox.document.createElement().textContent !== undefined);
 const chipEl = vm.runInContext('chip', ctx);
-assert.ok(chipEl.textContent.startsWith('⧗'),
-  `stalled chip should show the loading glyph, got ${JSON.stringify(chipEl.textContent)}`);
+assert.strictEqual(chipEl.dataset.state, 'loading',
+  `stalled chip should show the loading dot, got ${chipEl.dataset.state}`);
 tick(1); draw();
-assert.ok(chipEl.textContent.startsWith('⏱'),
-  `playing chip should show the stopwatch, got ${JSON.stringify(chipEl.textContent)}`);
-console.log('  ok  chip shows ⧗ while stalled and ⏱ while playing');
+assert.strictEqual(chipEl.dataset.state, 'live',
+  `playing chip should show the live dot, got ${chipEl.dataset.state}`);
+console.log('  ok  chip shows the loading dot while stalled and the live dot while playing');
 
 // -- 8d. playback rate: real minutes of your life, not video minutes -----------
 // The liveness check must stay a BOOLEAN. If it ever leaked into the amount, a
@@ -587,7 +606,7 @@ async function dayTotalDisplay() {
 
   tick(1); tick(1); tick(1); tick(1);        // first primes, then 3s of playback
   draw();
-  assert.strictEqual(getChip().textContent, '⏱ 00:00:03',
+  assert.strictEqual(getChip().textContent, '0:03',
     `unflushed seconds should show, got ${JSON.stringify(getChip().textContent)}`);
 
   // The background says the day already holds an hour — earlier videos, or
@@ -595,19 +614,19 @@ async function dayTotalDisplay() {
   dayTotalReply = 3600;
   await flush();
   draw();
-  assert.strictEqual(getChip().textContent, '⏱ 01:00:00',
+  assert.strictEqual(getChip().textContent, '1:00:00',
     `chip should re-anchor to the day total, got ${JSON.stringify(getChip().textContent)}`);
   console.log('  ok  chip shows the day total, not the per-video counter');
 
   tick(1); tick(1);
   draw();
-  assert.strictEqual(getChip().textContent, '⏱ 01:00:02',
+  assert.strictEqual(getChip().textContent, '1:00:02',
     `chip should tick on top of the anchor between flushes, got ${JSON.stringify(getChip().textContent)}`);
   console.log('  ok  chip ticks per second on top of the anchor');
 
   // The per-video reading isn't gone, it moved to where it costs no width.
   assert.ok(Math.abs(st.secs - 5) < 0.01, `per-video counter should still run, got ${st.secs}`);
-  assert.ok(/This video: 00:00:05/.test(getChip().title),
+  assert.ok(/This video: 0:05/.test(getChip().title),
     `tooltip should carry the per-video time, got ${JSON.stringify(getChip().title)}`);
   console.log('  ok  per-video time survives in the tooltip');
 
@@ -620,7 +639,7 @@ async function dayTotalDisplay() {
   assert.ok(sent.some(m => m.type === 'yt-day-total'),
     'an idle flush should re-read the day total');
   draw();
-  assert.ok(getChip().textContent.includes('02:00:00'),
+  assert.ok(getChip().textContent.includes('2:00:00'),
     `idle chip should pick up another tab's viewing, got ${JSON.stringify(getChip().textContent)}`);
   console.log('  ok  an idle page re-reads the day total');
 
@@ -708,7 +727,7 @@ async function manualYield() {
   console.log('  ok  accrual resumes when the stopwatch stops');
 
   draw();
-  assert.ok(getChip() && /\d\d:\d\d:\d\d/.test(getChip().textContent),
+  assert.ok(getChip() && /\d+:\d\d/.test(getChip().textContent),
     `the chip must return when the stopwatch stops, got ` +
     JSON.stringify(getChip() && getChip().textContent));
   console.log('  ok  the chip comes back when the stopwatch stops');
@@ -720,6 +739,8 @@ async function manualYield() {
   await manualYield();
   await channelRules();
   musicRules();
+  await noWriteLoop();
+  chipLooks();
 }
 
 // --- 9. channel rules, live ---------------------------------------------------
@@ -738,7 +759,7 @@ async function channelRules() {
   st.blocked   = true;
   st.checking  = false;
   draw();
-  assert.strictEqual(getChip().textContent, '— channel off',
+  assert.strictEqual(getChip().textContent, 'Channel off',
     `blocked chip should name the rule, got ${JSON.stringify(getChip().textContent)}`);
   console.log('  ok  a blocked channel says so, not "not Japanese"');
 
@@ -813,7 +834,7 @@ function musicRules() {
   Object.assign(st, { videoId: 'vid020', channelId: 'UCtopic', verdict: 'other',
                       override: null, blocked: false, music: 'sure', checking: false });
   draw();
-  assert.strictEqual(getChip().textContent, '— music',
+  assert.strictEqual(getChip().textContent, 'Music',
     `a song should say so, got ${JSON.stringify(getChip().textContent)}`);
   tick(1); tick(1);
   assert.strictEqual(st.secs, 0, 'a sure song must not accrue');
@@ -823,7 +844,7 @@ function musicRules() {
   Object.assign(st, { videoId: 'vid021', channelId: 'UCsinger', verdict: 'unknown',
                       override: null, blocked: false, music: 'maybe', checking: false });
   draw();
-  assert.strictEqual(getChip().textContent, '? music — click to count',
+  assert.strictEqual(getChip().textContent, 'music — click to count',
     `a maybe-song should ask as music, got ${JSON.stringify(getChip().textContent)}`);
   tick(1); tick(1);
   assert.strictEqual(st.secs, 0, 'an unanswered music prompt must not accrue');
@@ -848,8 +869,116 @@ function musicRules() {
   Object.assign(st, { channelId: 'UCplain', music: null, override: null });
   cycle();
   assert.strictEqual(cache()['UCplain'], 'ja', 'a non-music click still remembers the channel');
+  cycle();
+  assert.strictEqual(st.override, false);
+  assert.strictEqual(cache()['UCplain'], undefined, '"never count" must forget the channel, not store "other"');
   st.override = null;
-  console.log('  ok  clicks on ordinary videos still remember the channel');
+  console.log('  ok  clicks on ordinary videos remember the channel, and "off" forgets it');
+}
+
+// --- 11. the channel cache must not feed itself -------------------------------
+// Firefox fires storage.onChanged on EVERY set, whether or not the value moved.
+// The stub at the top doesn't, which is how this shipped: a settled ASR verdict
+// wrote the cache, the write fired onChanged, watchStorage reclassified, and the
+// reclassify wrote the same cache again -- forever, in every YouTube tab. The
+// background's storage work queued behind it, so the chip counted while the day
+// total and the popup stalled. This swaps in a Firefox-shaped set for one run.
+async function noWriteLoop() {
+  const local   = sandbox.browser.storage.local;
+  const realSet = local.set;
+  const CAP     = 50;              // a regression fails here instead of hanging
+  let writes    = 0;
+  local.set = (o) => {
+    Object.assign(store, o);
+    if ('ytChannelVerdicts' in o) writes++;
+    if (writes < CAP) {
+      const changes = {};
+      for (const k of Object.keys(o)) changes[k] = { newValue: o[k] };
+      Promise.resolve().then(() => {
+        for (const fn of storageListeners) fn(changes, 'local');
+      });
+    }
+    return Promise.resolve();
+  };
+  try {
+    Object.assign(scenario, BASE, {
+      videoId: 'vid030', tracklist: [asr('ja')], channelId: 'UCloop', author: 'Loop',
+    });
+    scenario.href = 'https://www.youtube.com/watch?v=vid030';
+    Object.assign(st, { videoId: 'vid030', channelId: '', override: null,
+                        blocked: false, music: null });
+    vm.runInContext('scheduleClassify()', ctx);
+    for (let i = 0; i < 20; i++) await drain();
+    assert.strictEqual(vm.runInContext('channelCache', ctx).UCloop, 'ja',
+      'a settled ASR verdict should still be remembered');
+    assert.strictEqual(writes, 1,
+      `a settled verdict must write the cache once, not loop (wrote ${writes}x)`);
+  } finally {
+    local.set = realSet;
+  }
+  console.log('  ok  remembering a channel writes once, even when onChanged fires on every set');
+}
+
+// --- 12. how the chip reads ---------------------------------------------------
+function chipLooks() {
+  const cycle = sandbox.cycleOverride;
+  resetAccrual();
+  Object.assign(st, { videoId: 'vid040', channelId: '', verdict: 'ja', override: null,
+                      blocked: false, music: null, checking: false, announceUntil: 0 });
+
+  // One click stops a video that's counting. The old cycle put "count anyway"
+  // first, which on a counting video changed nothing you could see -- so the
+  // first click looked broken and stopping it took two.
+  draw();
+  assert.ok(/Click to stop counting this video/.test(getChip().title),
+    `tooltip should say what a click does, got ${JSON.stringify(getChip().title)}`);
+  cycle();
+  assert.strictEqual(st.override, false, 'one click on a counting video must turn it off');
+  assert.strictEqual(getChip().textContent, 'Off for this video');
+  assert.ok(/Click to go back to automatic/.test(getChip().title));
+  cycle();
+  assert.strictEqual(st.override, null, 'the next click goes back to automatic');
+  console.log('  ok  one click stops a counting video, and the tooltip names the next click');
+
+  // A video that isn't counting still starts with "count".
+  Object.assign(st, { verdict: 'other', override: null });
+  draw();
+  assert.ok(/Click to count this video/.test(getChip().title));
+  cycle();
+  assert.strictEqual(st.override, true, 'a click on a video that is not counting counts it');
+  st.override = null;
+
+  // "Checking…" waits a moment before it shows, so a quick verdict doesn't
+  // flash it on every navigation.
+  Object.assign(st, { verdict: 'unknown', checking: true, override: null, navAt: clock });
+  draw();
+  assert.strictEqual(getChip().dataset.state, 'idle');
+  assert.ok(!/Checking/.test(getChip().textContent),
+    `"Checking…" must not flash on a fresh navigation, got ${JSON.stringify(getChip().textContent)}`);
+  clock += 700;
+  draw();
+  assert.strictEqual(getChip().textContent, 'Checking…', 'a slow verdict should say it is checking');
+  st.checking = false;
+  console.log('  ok  "Checking…" only appears once a verdict is slow');
+
+  // Needs-you has its own dot, and the chip never fades: state is the dot.
+  draw();
+  assert.strictEqual(getChip().dataset.state, 'ask');
+  assert.strictEqual(getChip().textContent, 'Click to Count');
+  assert.strictEqual(getChip().style.opacity, undefined, 'the chip must not be faded to show state');
+  console.log('  ok  the ask state has its own dot and nothing fades');
+
+  // On a YouTube tab the stopwatch overlay is injected into the SAME global
+  // scope as this tracker. A function DECLARED inside its guard block would
+  // also assign a global of the same name (sloppy-mode block functions do),
+  // replacing this file's paint()/formatTime(), which take different arguments.
+  const before = { paint: sandbox.paint, formatTime: sandbox.formatTime };
+  const overlaySrc = fs.readFileSync(path.join(EXT, 'timer-overlay.js'), 'utf8');
+  assert.doesNotThrow(() => vm.runInContext(overlaySrc, ctx, { filename: 'timer-overlay.js' }),
+    'timer-overlay.js must load without throwing');
+  assert.strictEqual(sandbox.paint, before.paint, 'timer-overlay.js must not replace paint()');
+  assert.strictEqual(sandbox.formatTime, before.formatTime, 'timer-overlay.js must not replace formatTime()');
+  console.log('  ok  the stopwatch overlay loads beside the tracker without replacing its functions');
 }
 
 accrualChecks()
