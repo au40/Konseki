@@ -34,6 +34,7 @@ import backup
 import catalog
 import devlog
 import singleton
+from version import __version__
 from db import (
     APP_NAME, DB_PATH,
     init_db,
@@ -1256,6 +1257,7 @@ class Api:
         from ext_server import _get_or_create_token, _get_port, get_lan_ip, lan_ingest_enabled
         lan = lan_ingest_enabled()
         return {
+            "app_version":      __version__,
             "rollover_hour":    int(get_setting("rollover_hour", "0")),
             "gsm_url":          get_setting("gsm_url", imports.GSM_API),
             # 'dark' | 'light' | 'system'; ui.js reads anything else as dark.
@@ -1487,7 +1489,7 @@ def main():
         tray_icon = pystray.Icon(
             APP_NAME,
             _make_tray_image(),
-            APP_NAME,
+            f"{APP_NAME} {__version__}",
             menu=pystray.Menu(
                 pystray.MenuItem("Open", _show, default=True),
                 pystray.MenuItem("Pull GSM Now", _pull_gsm),

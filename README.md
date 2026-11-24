@@ -22,7 +22,9 @@ from [GameSentenceMiner (GSM)](https://github.com/bpwhelan/GameSentenceMiner), [
 
 ## Install & run
 
-If you just want the logger plus automatic GSM logs, run the prebuilt `.exe`.
+Download `Konseki.exe` from the [latest release](https://github.com/au40/Konseki/releases/latest)
+and run it. It isn't code-signed, so Windows SmartScreen may say "Windows protected your
+PC" — click **More info → Run anyway**.
 
 To run from source:
 
@@ -36,9 +38,21 @@ automatically. Closing the window hides it to the tray, so quit from the tray me
 
 ## Browser extension (optional)
 
-The `ext/` extension ("Konseki Sync") is needed for **ッツ Reader automatic imports**
-and **video tracking**. Load `ext/` as an unpacked extension in your browser. It talks
-to the app over a local-only HTTP server (`127.0.0.1`) secured with a shared token.
+The Firefox extension ("Konseki Sync") is needed for **ッツ Reader automatic imports**
+and **video tracking**. Download the `.xpi` from the
+[latest release](https://github.com/au40/Konseki/releases/latest), then in Firefox open
+`about:addons`, click the gear, and choose **Install Add-on From File…**. It's signed by
+Mozilla and updates itself. Use the extension version that matches your app.
+
+It talks to the app over a local-only HTTP server (`127.0.0.1`) secured with a shared
+token. To work on it, load `ext/` instead via `about:debugging` → **Load Temporary Add-on**.
+
+## Anki add-on (optional)
+
+Posts your Anki review time to Konseki. Download the `.ankiaddon` from the
+[latest release](https://github.com/au40/Konseki/releases/latest) and install it in Anki
+with **Tools → Add-ons → Install from file…**, or from source with
+`python tools/install_anki_addon.py`. See [anki/README.md](anki/README.md).
 
 ## Data
 
@@ -57,6 +71,24 @@ untouched:
 .\dev.ps1          # launch with existing dev data
 .\dev.ps1 -Fresh   # wipe dev data first (simulate a fresh install)
 ```
+
+## Releasing
+
+The app and the extension share one version number: bump `src/version.py` and
+`ext/manifest.json` together. Then:
+
+```
+python tools/release.py 1.2.0 --dry-run   # rehearse from what's in git now
+git tag v1.2.0; git push origin v1.2.0
+python tools/release.py 1.2.0             # build, sign, draft the GitHub release
+```
+
+The script builds from a clean checkout of the tag in a fresh venv pinned by
+`requirements-lock.txt`, runs the tests, signs the extension through Mozilla
+(unlisted; needs `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET`), and creates a **draft**
+release. After publishing it, commit and push `updates.json`, which is what tells
+installed copies of the extension about the new version. Details are at the top of
+[tools/release.py](tools/release.py).
 
 ## License
 

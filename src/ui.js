@@ -6710,6 +6710,8 @@ async function deleteCatalogEntry(id) {
 async function loadSettings() {
   const s = await window.pywebview.api.get_all_settings();
   appSettings = s;
+  const versionEl = document.getElementById('app-version');
+  if (versionEl) versionEl.textContent = s.app_version ? `Konseki ${s.app_version}` : '';
   document.getElementById('gsm-url').value             = s.gsm_url || 'http://localhost:7275/api/stats';
   document.getElementById('rollover-hour').value       = String(s.rollover_hour || 0);
   document.getElementById('gsm-debounce').value        = s.gsm_debounce_secs || 60;

@@ -26,7 +26,9 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    # Off on purpose: UPX-packed PyInstaller exes are a classic antivirus
+    # false positive, and an unsigned exe has no reputation to fall back on.
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,
