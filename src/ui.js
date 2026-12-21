@@ -3848,25 +3848,6 @@ function setGoalPaceView(pace) {
   loadGoals();
 }
 
-function updateGoalUnit() {
-  const metric = document.getElementById('goal-metric').value;
-  const chunk  = document.getElementById('goal-chunk').value;
-  const isEdit = editingGoalId !== null;
-  const suffix = isEdit ? '' : (chunk === 'daily' ? '/day' : chunk === 'weekly' ? '/week' : chunk === 'monthly' ? '/month' : '');
-  const isTimeMetric = metric === 'time_seconds' || metric === 'time_chars';
-  const isNotes      = metric === 'notes_added';
-  document.getElementById('goal-target-label').textContent =
-    isTimeMetric ? `Target (hours${suffix})`
-    : isNotes    ? `Target (notes${suffix})`
-    :              `Target (characters${suffix})`;
-  // Notes live only on the Anki row, which is always Vocabulary, so any other
-  // activity filter would pin the goal at zero forever. "All activities" is
-  // the one choice that can't go wrong; lock it in.
-  const act = document.getElementById('goal-activity');
-  if (isNotes) act.value = '';
-  act.disabled = isNotes;
-}
-
 async function populateGoalActivitySelect() {
   const cats     = await window.pywebview.api.get_categories();
   const allTypes = [...BUILTIN_TYPES, ...cats.map(c => c.name)];
@@ -3883,12 +3864,6 @@ const goalDataCache = {};
 
 async function loadGoals() {
   setGoalPanelMode('default');
-  document.getElementById('goal-label').value    = '';
-  document.getElementById('goal-target').value   = '';
-  document.getElementById('goal-deadline').value = '';
-  document.getElementById('goal-start').value    = '';
-  document.getElementById('goal-raise-cap').value = '';
-  await populateGoalActivitySelect();
   const goals = await window.pywebview.api.get_goals();
   goals.forEach(g => { goalDataCache[g.id] = g; });
   const list  = document.getElementById('goal-list');
@@ -3896,7 +3871,7 @@ async function loadGoals() {
   list.innerHTML = '';
   const active = goals.filter(g => !g.user_finished);
   if (!active.length) {
-    list.innerHTML = '<p class="empty-msg">No goals yet. Add one above.</p>'; return;
+    list.innerHTML = '<p class="empty-msg">No goals yet. Add one with New Goal.</p>'; return;
   }
   const inProgress = active.filter(g => !g.is_overdue);
   const overdue    = active.filter(g => g.is_overdue);
@@ -3906,23 +3881,28 @@ async function loadGoals() {
 
 let goalPanelMode = 'default';
 
-function setGoalPanelBtn(active) {
-  document.getElementById('completed-btn').classList.toggle('active', active === 'completed');
-  document.getElementById('new-goal-btn').classList.toggle('active', active === 'new');
-}
-
+// 'default' (active goals) or 'completed'. New and edit open the goal dialog
+// over whichever list is showing, so neither is a panel mode.
 function setGoalPanelMode(mode) {
   goalPanelMode = mode;
   document.getElementById('goal-active-view').style.display    = mode === 'default' ? 'block' : 'none';
   document.getElementById('goal-completed-view').style.display = mode === 'completed' ? 'block' : 'none';
-  document.getElementById('goal-form-card').style.display      = mode === 'new' ? 'block' : 'none';
-  setGoalPanelBtn(mode === 'default' ? null : mode);
-  if (mode !== 'new') _resetGoalFormMode();
+  document.getElementById('completed-btn').classList.toggle('active', mode === 'completed');
 }
 
 async function showCompletedGoals() {
   if (goalPanelMode === 'completed') { hideCompletedGoals(); return; }
   setGoalPanelMode('completed');
+  await renderCompletedGoals();
+}
+
+// Re-render whichever list the goal dialog was opened over.
+async function refreshGoalsView() {
+  if (goalPanelMode === 'completed') await renderCompletedGoals();
+  else await loadGoals();
+}
+
+async function renderCompletedGoals() {
   const goals = await window.pywebview.api.get_goals();
   goals.forEach(g => { goalDataCache[g.id] = g; });
   const list  = document.getElementById('goal-completed-list');
@@ -4116,6 +4096,12 @@ function makeGoalCard(g) {
   const capLabel = g.raise_cap_days != null
     ? ` · <span title="Anything past this far ahead of the plan is added to the target when the day closes">auto-raise past ${fmtGoalDays(g.raise_cap_days)} ahead</span>`
     : '';
+  // A milestone only sets the target (milestone − everything before the
+  // start); the card shows its window like any goal's, and the footer names
+  // the lifetime figure the target came from.
+  const milestoneLabel = g.milestone != null
+    ? ` · <span title="The target is what was left to reach this lifetime total when the goal started">to reach ${fmtMetric(g.milestone)} lifetime</span>`
+    : '';
   const charsLabel = g.track_chars
     ? ` · <span class="goal-chars-companion">${fmtChars(Math.round(g.chars_completed || 0))} chars</span>`
     : '';
@@ -4159,12 +4145,12 @@ function makeGoalCard(g) {
     </div>
     ${chunkHtml}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px">
-      <div style="font-size:10px;color:var(--muted)">deadline: ${g.deadline} · started: ${g.start_date}${capLabel}</div>
+      <div style="font-size:10px;color:var(--muted)">deadline: ${g.deadline} · started: ${g.start_date}${milestoneLabel}${capLabel}</div>
       <div style="display:flex;align-items:center;gap:8px">
         <button class="btn btn-xs goal-burnup-btn${burnupOpen ? ' active' : ''}" id="goal-burnup-btn-${g.id}"
                 title="Where your current pace lands, against the pace this goal needs"
                 onclick="toggleGoalBurnup(${g.id})">Projection ${burnupOpen ? '▴' : '▾'}</button>
-        <button class="btn btn-xs" style="background:none;border:none;color:var(--dim);font-size:11px;padding:0 2px;cursor:pointer;opacity:0.55" title="Edit goal" onclick="openGoalEdit(${g.id})">✎</button>
+        <button class="btn btn-xs" style="background:none;border:none;color:var(--dim);font-size:11px;padding:0 2px;cursor:pointer;opacity:0.55" title="Edit goal" onclick="openGoalDialog(${g.id})">✎</button>
       </div>
     </div>
     <div class="goal-burnup" id="goal-burnup-${g.id}" style="display:${burnupOpen ? '' : 'none'}">
@@ -4386,126 +4372,327 @@ async function renderGoalBurnup(id) {
   });
 }
 
-let editingGoalId = null;
+// ── Goal dialog (new and edit) ─────────────────────────────────────────────
+// One dialog for both. It asks what KIND of goal this is first, then only for
+// what that kind needs:
+//   pace      — an amount per day/week/month, multiplied out to the stored
+//               total (chunk_period daily / weekly / monthly)
+//   total     — the total itself (chunk_period 'none')
+//   milestone — a lifetime total (chunk_period 'milestone'; db.py splits it)
+// Underneath, every kind is one window total T — what has to be read between
+// the start date and the deadline. Switching kind (or a pace's period)
+// converts the amount box through T, so it stays the same goal written a
+// different way, and an existing goal can become any other kind. The summary
+// line shows T's daily share for all three, the same plan amount the card's
+// arrow measures against.
+const GOAL_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const GOAL_KIND_OF = { daily: 'pace', weekly: 'pace', monthly: 'pace', none: 'total', milestone: 'milestone' };
+const GOAL_KIND_EXAMPLES = {
+  time_seconds: { pace: '2h a day until a date', total: '100h by March',          milestone: '2,000h all-time' },
+  chars_read:   { pace: '20k chars a day',       total: '1 mil chars by March',   milestone: '10 mil chars all-time' },
+  notes_added:  { pace: '20 notes a day',        total: '500 notes by March',     milestone: '5,000 notes all-time' },
+};
+const GOAL_PERIOD_WORD = { daily: 'day', weekly: 'week', monthly: 'month' };
 
-function toggleGoalForm() {
-  if (goalPanelMode === 'new') { setGoalPanelMode('default'); return; }
-  editingGoalId = null;
-  _resetGoalFormMode();
-  setGoalPanelMode('new');
+// Days in a goal, both ends counted — db.py's total_days. null if either date
+// is missing or the deadline is before the start.
+function goalDaysBetween(start, deadline) {
+  if (!GOAL_ISO.test(start || '') || !GOAL_ISO.test(deadline || '')) return null;
+  const n = Math.round((dateFromISO(deadline) - dateFromISO(start)) / 86400000) + 1;
+  return n >= 1 ? n : null;
 }
 
-function _resetGoalFormMode() {
-  editingGoalId = null;
-  document.getElementById('goal-metric').disabled  = false;
-  document.getElementById('goal-chunk').disabled   = false;
-  document.getElementById('goal-add-btn').textContent = 'Add goal';
-  document.getElementById('goal-feedback').textContent = '';
-  // Re-derive the target label: it's otherwise only updated onchange, so a
-  // freshly opened form kept the static HTML label (or a stale edit-mode one).
-  updateGoalUnit();
+// How many of a pace's periods a goal spans: the multiplier the form has
+// always applied (weeks and months round up), so a stored pace goal converts
+// back to exactly the per-period amount it was entered as.
+function goalPacePeriods(period, days) {
+  return period === 'weekly' ? Math.ceil(days / 7)
+       : period === 'monthly' ? Math.ceil(days / 30.44) : days;
 }
 
-async function openGoalEdit(id) {
-  const g = goalDataCache[id];
-  if (!g) return;
-  editingGoalId = g.id;
-
-  document.getElementById('goal-label').value    = g.label;
-  document.getElementById('goal-metric').value   = (g.metric === 'time_seconds' && g.track_chars) ? 'time_chars' : g.metric;
-  document.getElementById('goal-metric').disabled = true;
-  // The user's own number, not the auto-raised one — saving the raised figure
-  // would bake every raise into the base and the next raise would stack on it.
-  const rawTarget = g.metric === 'time_seconds' ? +(g.base_target / 3600).toFixed(2) : g.base_target;
-  document.getElementById('goal-target').value   = rawTarget;
-  document.getElementById('goal-deadline').value = g.deadline;
-  document.getElementById('goal-chunk').value    = g.chunk_period || 'none';
-  document.getElementById('goal-chunk').disabled  = true;
-  document.getElementById('goal-activity').value  = g.activity_type || '';
-  document.getElementById('goal-start').value     = g.start_date || '';
-  document.getElementById('goal-raise-cap').value = g.raise_cap_days ?? '';
-  document.getElementById('goal-feedback').textContent = '';
-  document.getElementById('goal-add-btn').textContent  = 'Save changes';
-  updateGoalUnit();
-
-  setGoalPanelMode('new');
-  document.getElementById('goal-form-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+// The window total T for what the amount box holds (stored units: seconds,
+// chars, notes). null when it can't be known yet — no deadline for a pace, no
+// baseline for a milestone — or the box is empty.
+function goalWindowTotal(kind, period, amount, days, baseline) {
+  if (!(amount > 0)) return null;
+  if (kind === 'total')     return amount;
+  if (kind === 'milestone') return baseline == null ? null : amount - baseline;
+  return days ? amount * goalPacePeriods(period, days) : null;
 }
 
-async function doAddGoal() {
-  const label       = document.getElementById('goal-label').value.trim();
-  const metricSel   = document.getElementById('goal-metric').value;
-  // "time_chars" is a UI-only classification: graded on time, chars tracked passively.
-  const metric      = metricSel === 'time_chars' ? 'time_seconds' : metricSel;
-  const trackChars  = metricSel === 'time_chars';
-  const rawTarget   = parseFloat(document.getElementById('goal-target').value);
-  const deadline    = document.getElementById('goal-deadline').value.trim();
-  const chunkPeriod = document.getElementById('goal-chunk').value;
-  const atype       = document.getElementById('goal-activity').value || null;
-  const startVal    = document.getElementById('goal-start').value.trim();
-  const capVal      = document.getElementById('goal-raise-cap').value.trim();
-  const raiseCap    = capVal === '' ? null : parseFloat(capVal);
-  const fb          = document.getElementById('goal-feedback');
+// The inverse: the amount box's figure for a kind, given T. null when T isn't
+// a goal (nothing left to read) or can't be expressed in that kind yet.
+function goalAmountFromTotal(kind, period, total, days, baseline) {
+  if (total == null || !(total > 0)) return null;
+  if (kind === 'total')     return total;
+  if (kind === 'milestone') return baseline == null ? null : baseline + total;
+  return days ? total / goalPacePeriods(period, days) : null;
+}
 
-  if (!label) {
-    fb.className = 'feedback err'; fb.textContent = 'Enter a label.'; return;
-  }
-  if (isNaN(rawTarget) || rawTarget <= 0) {
-    fb.className = 'feedback err'; fb.textContent = 'Enter a positive target.'; return;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(deadline)) {
-    fb.className = 'feedback err'; fb.textContent = 'Deadline must be YYYY-MM-DD.'; return;
-  }
-  if (editingGoalId === null && deadline <= today()) {
-    fb.className = 'feedback err'; fb.textContent = 'Deadline must be a future date.'; return;
-  }
-  if (startVal && !/^\d{4}-\d{2}-\d{2}$/.test(startVal)) {
-    fb.className = 'feedback err'; fb.textContent = 'Start date must be YYYY-MM-DD.'; return;
-  }
-  if (startVal && startVal > today()) {
-    fb.className = 'feedback err'; fb.textContent = 'Start date cannot be in the future.'; return;
-  }
-  if (startVal && startVal >= deadline) {
-    fb.className = 'feedback err'; fb.textContent = 'Start date must be before the deadline.'; return;
-  }
-  if (raiseCap !== null && (!isFinite(raiseCap) || raiseCap < 0)) {
-    fb.className = 'feedback err'; fb.textContent = 'Auto-raise must be 0 or more days, or blank for off.'; return;
-  }
+// What goes in the amount box for a stored figure: hours for time (to two
+// places), whole characters, notes to two places.
+function goalStoredToInput(metric, v) {
+  if (v == null || !isFinite(v)) return '';
+  if (metric === 'time_seconds') return String(+(v / 3600).toFixed(2));
+  if (metric === 'chars_read')   return String(Math.round(v));
+  return String(+v.toFixed(2));
+}
+function goalInputToStored(metric, v) { return metric === 'time_seconds' ? v * 3600 : v; }
 
-  let target = metric === 'time_seconds' ? rawTarget * 3600 : rawTarget;
+// A goal's numbers as a name reads them: "2h", "20.0k chars", "20 notes".
+function goalAmountWords(metric, v) {
+  if (metric === 'chars_read')  return `${fmtChars(Math.round(v))} chars`;
+  if (metric === 'notes_added') return `${fmtNotes(v)} notes`;
+  return fmtTime(v);
+}
 
-  let r;
-  if (editingGoalId !== null) {
-    r = await window.pywebview.api.update_goal(editingGoalId, label, target, deadline, atype, trackChars, startVal || null, raiseCap);
+// The summary line. s = { kind, period, metric, amount, start, deadline };
+// basis = db_goal_milestone_basis ({ baseline, lifetime }) or null while it
+// loads. Pure, so verify_ui.js can check it without a DOM.
+function goalFormSummary(s, basis) {
+  const fmt  = v => fmtGoalMetric({ metric: s.metric }, v);
+  const days = goalDaysBetween(s.start, s.deadline);
+  const parts = [];
+  if (s.kind === 'milestone' && basis) {
+    parts.push(`You're at <b>${fmt(basis.lifetime)}</b>`);
+    if (s.amount > 0 && s.amount <= basis.lifetime)
+      return { html: `${parts[0]} — already past that milestone`, past: true };
+    if (s.amount > 0) parts.push(`<b>${fmt(s.amount - basis.lifetime)}</b> to go`);
+  }
+  const T = goalWindowTotal(s.kind, s.period, s.amount, days, basis ? basis.baseline : null);
+  if (T != null && T > 0 && days) {
+    if (s.kind !== 'milestone') parts.push(`<b>${fmt(T)}</b> in total`);
+    parts.push(`<b>${fmt(T / days)}</b>/day over ${days.toLocaleString()} day${days === 1 ? '' : 's'}`);
+  } else if (!GOAL_ISO.test(s.deadline || '')) {
+    parts.push(s.amount > 0 ? 'Pick a deadline to see how it splits' : 'Enter an amount and a deadline');
+  } else if (!(s.amount > 0)) {
+    parts.push('Enter an amount');
+  }
+  return { html: parts.join(' · '), past: false };
+}
+
+// The name a goal gets when the Name box is left blank, e.g. "2h/day until
+// Dec 2027", "Reading · 100h by Mar 2027", "2,000h lifetime by Dec 2027".
+function goalAutoName(s) {
+  if (!(s.amount > 0)) return '';
+  const amt = goalAmountWords(s.metric, s.amount);
+  const by  = GOAL_ISO.test(s.deadline || '')
+    ? dateFromISO(s.deadline).toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : '';
+  const name = s.kind === 'pace'      ? `${amt}/${GOAL_PERIOD_WORD[s.period] || 'day'}${by ? ` until ${by}` : ''}`
+             : s.kind === 'milestone' ? `${amt} lifetime${by ? ` by ${by}` : ''}`
+             :                          `${amt}${by ? ` by ${by}` : ''}`;
+  return s.activity ? `${s.activity} · ${name}` : name;
+}
+
+// How an existing goal opens: its kind, a pace's period, and the number as it
+// was entered — the lifetime figure for a milestone, the per-period amount for
+// a pace (its stored total ÷ the same multiplier the form applied), the total
+// otherwise. base_target, never target: auto-raise is derived, and saving the
+// raised figure would bake every raise into the base.
+function goalFormFromGoal(g) {
+  const kind   = GOAL_KIND_OF[g.chunk_period] || 'total';
+  const period = kind === 'pace' ? g.chunk_period : 'daily';
+  const days   = goalDaysBetween(g.start_date, g.deadline);
+  const stored = kind === 'milestone' ? g.milestone : g.base_target;
+  const amount = kind === 'pace' && days ? stored / goalPacePeriods(period, days) : stored;
+  return { kind, period, amount, stored };
+}
+
+let goalDlg = null;   // { id, kind, period, exact, basis, basisSeq, stored }
+
+// The amount box, read in stored units. When the box still shows the text the
+// dialog wrote into it, the exact figure behind that text is used, so opening
+// a goal and saving it untouched (or switching kind and back) never nudges its
+// target by the box's rounding.
+function goalDlgAmount() {
+  const el = document.getElementById('goal-amount');
+  const text = el.value.trim();
+  if (goalDlg && goalDlg.exact && text === goalDlg.exact.text) return goalDlg.exact.value;
+  const v = parseFloat(text);
+  return isNaN(v) ? null : goalInputToStored(document.getElementById('goal-metric').value, v);
+}
+function setGoalDlgAmount(value) {
+  const text = goalStoredToInput(document.getElementById('goal-metric').value, value);
+  document.getElementById('goal-amount').value = text;
+  goalDlg.exact = value == null || text === '' ? null : { text, value };
+}
+
+function readGoalDlg() {
+  const startTyped = document.getElementById('goal-start').value.trim();
+  return {
+    kind:     goalDlg.kind,
+    period:   goalDlg.period,
+    metric:   document.getElementById('goal-metric').value,
+    activity: document.getElementById('goal-activity').value || null,
+    amount:   goalDlgAmount(),
+    start:    startTyped || today(),
+    startTyped,
+    deadline: document.getElementById('goal-deadline').value.trim(),
+  };
+}
+
+async function openGoalDialog(id = null) {
+  const g = id == null ? null : goalDataCache[id];
+  if (id != null && !g) return;
+  await populateGoalActivitySelect();
+  goalDlg = { id: g ? g.id : null, kind: 'pace', period: 'daily', exact: null,
+              basis: null, basisSeq: 0, stored: null };
+  const set = (elId, v) => { document.getElementById(elId).value = v; };
+  // Dates are written straight into the inputs, not through flatpickr's
+  // setDate: the deadline picker's minDate would drop an overdue goal's date.
+  if (g) {
+    const f = goalFormFromGoal(g);
+    Object.assign(goalDlg, { kind: f.kind, period: f.period, stored: f.stored });
+    set('goal-metric',   g.metric);
+    set('goal-activity', g.activity_type || '');
+    set('goal-start',    g.start_date || '');
+    set('goal-deadline', g.deadline);
+    set('goal-label',    g.label);
+    set('goal-raise-cap', g.raise_cap_days ?? '');
+    document.getElementById('goal-track-chars').checked = !!g.track_chars;
+    setGoalDlgAmount(f.amount);
   } else {
-    if (chunkPeriod !== 'none') {
-      // Pace targets cover the whole goal window, so a backdated start
-      // multiplies the per-period amount over the extra elapsed days too.
-      // Both ends are reading days (matches total_days = deadline − start + 1
-      // in db_get_goal_progress), so 1h/day from Nov 1 to Nov 14 is 14h —
-      // without the +1 it was 13h and the card then asked 0.93h/day.
-      const goalDays  = Math.round((new Date(deadline) - new Date(startVal || today())) / 86400000) + 1;
-      const periods   = chunkPeriod === 'weekly' ? Math.ceil(goalDays / 7) : chunkPeriod === 'monthly' ? Math.ceil(goalDays / 30.44) : goalDays;
-      if (periods < 1) {
-        fb.className = 'feedback err'; fb.textContent = 'Deadline is too soon for that pace.'; return;
-      }
-      target *= periods;
-    }
-    r = await window.pywebview.api.add_goal(label, metric, target, deadline, chunkPeriod, atype, trackChars, startVal || null, raiseCap);
+    ['goal-start', 'goal-deadline', 'goal-label', 'goal-raise-cap'].forEach(i => set(i, ''));
+    document.getElementById('goal-track-chars').checked = false;
+    setGoalDlgAmount(null);
   }
+  set('goal-period', goalDlg.period);
+  document.getElementById('goal-dlg-title').textContent = g ? 'Edit goal' : 'New goal';
+  document.getElementById('goal-save-btn').textContent  = g ? 'Save changes' : 'Add goal';
+  const fb = document.getElementById('goal-feedback');
+  fb.className = 'feedback'; fb.textContent = '';
+  document.getElementById('goal-overlay').style.display = 'flex';
+  refreshGoalSummary();
+  refreshGoalBasis();
+  document.getElementById('goal-amount').focus();
+}
 
-  if (r.ok) {
-    document.getElementById('goal-label').value    = '';
-    document.getElementById('goal-target').value   = '';
-    document.getElementById('goal-deadline').value = '';
-    document.getElementById('goal-start').value    = '';
-    document.getElementById('goal-raise-cap').value = '';
-    setGoalPanelMode('default');
-    statsCache = {};
-    await loadGoals();
-  } else {
-    fb.className = 'feedback err'; fb.textContent = r.error || 'Error';
-  }
+function closeGoalDialog() {
+  document.getElementById('goal-overlay').style.display = 'none';
+  goalDlg = null;
+}
+
+function onGoalDialogKey(e) {
+  // An open date picker takes its own Escape; only close the dialog after.
+  if (e.key === 'Escape' && !document.querySelector('.flatpickr-calendar.open')) closeGoalDialog();
+}
+
+// Switching kind keeps the goal: the amount box is rewritten from the same
+// window total. If that total can't be known yet (no deadline for a pace), the
+// box empties rather than keep a number that now means something else.
+function setGoalKind(kind) {
+  if (!goalDlg || kind === goalDlg.kind) return;
+  const s    = readGoalDlg();
+  const days = goalDaysBetween(s.start, s.deadline);
+  const base = goalDlg.basis ? goalDlg.basis.baseline : null;
+  const T    = goalWindowTotal(s.kind, s.period, s.amount, days, base);
+  goalDlg.kind = kind;
+  if (s.amount != null) setGoalDlgAmount(goalAmountFromTotal(kind, goalDlg.period, T, days, base));
+  refreshGoalSummary();
+}
+
+function setGoalPeriod(period) {
+  if (!goalDlg) return;
+  const s    = readGoalDlg();
+  const days = goalDaysBetween(s.start, s.deadline);
+  const T    = goalWindowTotal('pace', s.period, s.amount, days, null);
+  goalDlg.period = period;
+  if (s.amount != null) setGoalDlgAmount(goalAmountFromTotal('pace', period, T, days, null));
+  refreshGoalSummary();
+}
+
+// Hours don't convert to characters, so a new metric clears the amount.
+function onGoalMetricChange() {
+  if (!goalDlg) return;
+  setGoalDlgAmount(null);
+  refreshGoalBasis();
+}
+
+// Dates change what a pace or a total adds up to, never what was typed: a pace
+// keeps its rate, a total its total, a milestone its lifetime figure. The
+// start date moves a milestone's baseline, so the basis is fetched again.
+function onGoalDatesChange() {
+  if (!goalDlg) return;
+  refreshGoalBasis();
+}
+
+// Lifetime so far and the baseline before the start date — the milestone's
+// figures, and what converting to or from a milestone goes through.
+async function refreshGoalBasis() {
+  if (!goalDlg) return;
+  const seq = ++goalDlg.basisSeq;
+  const s   = readGoalDlg();
+  let b = null;
+  try { b = await window.pywebview.api.get_goal_milestone_basis(s.metric, s.activity, s.startTyped || null); }
+  catch (e) { b = null; }
+  if (!goalDlg || seq !== goalDlg.basisSeq) return;   // closed, or a newer change asked
+  goalDlg.basis = b && b.ok ? b : null;
+  refreshGoalSummary();
+}
+
+function refreshGoalSummary() {
+  if (!goalDlg) return;
+  const s = readGoalDlg();
+  document.querySelectorAll('#goal-kinds .goal-kind').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.kind === s.kind);
+    btn.querySelector('.goal-kind-sub').textContent = (GOAL_KIND_EXAMPLES[s.metric] || {})[btn.dataset.kind] || '';
+  });
+  const unit = s.metric === 'time_seconds' ? 'Hours' : s.metric === 'notes_added' ? 'Notes' : 'Characters';
+  document.getElementById('goal-amount-label').textContent =
+    s.kind === 'pace' ? unit : s.kind === 'total' ? `${unit} in total` : `Lifetime ${unit.toLowerCase()}`;
+  document.getElementById('goal-period').style.display = s.kind === 'pace' ? '' : 'none';
+  // Notes live only on the Anki row, which is always Vocabulary, so any other
+  // activity filter would pin the goal at zero forever. Lock in "All".
+  const act = document.getElementById('goal-activity');
+  if (s.metric === 'notes_added') act.value = '';
+  act.disabled = s.metric === 'notes_added';
+  document.getElementById('goal-track-chars-wrap').style.display = s.metric === 'time_seconds' ? '' : 'none';
+  const sum = goalFormSummary(s, goalDlg.basis);
+  const box = document.getElementById('goal-summary');
+  box.innerHTML = sum.html;
+  box.classList.toggle('is-past', sum.past);
+  document.getElementById('goal-label').placeholder = goalAutoName(s) || 'Named for you if left blank';
+}
+
+async function saveGoalDialog() {
+  if (!goalDlg) return;
+  const s   = readGoalDlg();
+  const fb  = document.getElementById('goal-feedback');
+  const err = msg => { fb.className = 'feedback err'; fb.textContent = msg; };
+  const isNew = goalDlg.id == null;
+  const capVal   = document.getElementById('goal-raise-cap').value.trim();
+  const raiseCap = capVal === '' ? null : parseFloat(capVal);
+
+  if (!(s.amount > 0))                  return err('Enter an amount above zero.');
+  if (!GOAL_ISO.test(s.deadline))       return err('Pick a deadline.');
+  if (isNew && s.deadline <= today())   return err('The deadline has to be after today.');
+  if (s.startTyped && !GOAL_ISO.test(s.startTyped)) return err('The start date must be YYYY-MM-DD.');
+  if (s.startTyped && s.startTyped > today())       return err("The start date can't be in the future.");
+  if (s.startTyped && s.startTyped >= s.deadline)   return err('The start date has to be before the deadline.');
+  if (raiseCap !== null && (!isFinite(raiseCap) || raiseCap < 0))
+    return err('Auto-raise must be 0 or more days, or blank for off.');
+
+  // The stored figure: a pace's total, a total, or a milestone's lifetime
+  // number. A pace whose total comes back within rounding of what was stored
+  // keeps the stored figure exactly.
+  const days = goalDaysBetween(s.start, s.deadline);
+  let target = s.kind === 'pace' ? goalWindowTotal('pace', s.period, s.amount, days, null) : s.amount;
+  if (target == null) return err('Pick a deadline.');
+  if (goalDlg.stored != null && Math.abs(target - goalDlg.stored) <= 1e-9 * Math.abs(goalDlg.stored))
+    target = goalDlg.stored;
+
+  const chunk      = s.kind === 'pace' ? s.period : s.kind === 'total' ? 'none' : 'milestone';
+  const label      = document.getElementById('goal-label').value.trim() || goalAutoName(s);
+  const trackChars = s.metric === 'time_seconds' && document.getElementById('goal-track-chars').checked;
+  const api = window.pywebview.api;
+  const r = isNew
+    ? await api.add_goal(label, s.metric, target, s.deadline, chunk, s.activity, trackChars, s.startTyped || null, raiseCap)
+    : await api.update_goal(goalDlg.id, label, target, s.deadline, s.activity, trackChars, s.startTyped || null, raiseCap,
+                            s.metric, chunk);
+  if (!r || !r.ok) return err((r && r.error) || 'Something went wrong saving the goal.');
+  closeGoalDialog();
+  statsCache = {};
+  await refreshGoalsView();
 }
 
 let confirmResolve = null;
@@ -5331,7 +5518,8 @@ function renderSeriesDetail(s, memberDetails = []) {
   const books = s.members
     .map(m => bookInfo[m.title])
     .filter(b => b && byBook.some(bb => bb[b.key]));
-  currentSeriesChart = { daily, byBook, books };
+  currentSeriesChart = { daily, byBook, books,
+                         pctWeights: seriesPctWeights(s.members, detailByTitle) };
   renderSeriesProgress(s, detailByTitle, daily);
   const daysCount = allDates.size;
   const dates     = [...allDates].sort();
@@ -5397,6 +5585,7 @@ function renderSeriesCharts() {
     splitSource: byBook,
     splitMembers: () => books,      // books are already [{key, color, label}]
     stackName: 'book',
+    pctWeights: cs ? cs.pctWeights : {},
   };
   renderDetailMetricChart('series');
 }
@@ -5722,7 +5911,9 @@ function renderMediaDetail(d) {
 // Media detail, series detail and milestone detail each used to render the same
 // four stacked charts — time bar, chars bar, speed line, speed 7d-rolling line —
 // from three near-identical functions. They are now one chart driven by a
-// Time / Chars / Speed switcher, built here once.
+// Time / Chars / Speed switcher, built here once. A fourth, Percent, appears
+// wherever there's a completion bar to measure days against (see
+// mediaProgressDenom, and seriesPctWeights for a series).
 //
 // Speed mode draws the raw per-day series and its 7d rolling average on the SAME
 // chart; comparing a spike against its own trend used to mean scrolling between
@@ -5731,9 +5922,51 @@ function renderMediaDetail(d) {
 // Reading-speed invariant: every speed value below is derived from a chars total
 // over a time total. `sessions.reading_speed` is never consulted.
 
-let detailMetric = 'time';        // 'time' | 'chars' | 'speed' — shared by all three views
+let detailMetric = 'time';        // 'time' | 'chars' | 'speed' | 'percent' — shared by all three views
 let detailCumulative = false;     // chart shape: per-bucket bars vs running total, likewise shared
 const detailChartCfg = {};        // view -> config, set by that view's render fn
+
+// The length a detail payload's completion bar is drawn against — the same rule
+// renderMediaDetail uses for the bar: the title's known length (a user-entered
+// total wins over GSM's), or, once it's marked Completed, the chars actually
+// read, which is what pins the bar at 100%. 0 when the title has no bar. The
+// Percent view is "how much of THAT bar each day filled", so keep the two in step.
+function mediaProgressDenom(d) {
+  if (!d) return 0;
+  if (d.completed && d.total_chars > 0) return d.total_chars;
+  return mediaLengthOf(d);
+}
+
+// A day's share of the bar, as text. 1-decimal like every other percentage,
+// except a sliver that would round to "0.0%" on a long title: a bar you can see
+// labelled zero reads as a bug, so it says "<0.1" instead.
+function fmtSharePct(v) { return v > 0 && v < 0.05 ? '<0.1' : fmtPct(v); }
+
+// The series page's Percent view has no single length to divide by, so each book
+// gets its own weight: percent of the SERIES bar per character read of it.
+//
+// The series bar (renderSeriesProgress) gives each book a slice the size of its
+// length, out of L = the summed length of every book that has one. Within its
+// slice a book's characters count against the same denominator its own detail
+// page uses (mediaProgressDenom: its length, or the chars read once Completed).
+// So a book's days here are its own Percent bars scaled by its share of the
+// series, and a Completed book fills exactly its slice. Books with no length
+// aren't on the bar and get no weight — their days don't move it.
+function seriesPctWeights(members, detailByTitle) {
+  const lens = {};
+  let L = 0;
+  members.forEach(m => {
+    const md  = detailByTitle[m.title];
+    const len = md ? mediaLengthOf(md) : 0;
+    if (len > 0) { lens[m.title] = len; L += len; }
+  });
+  const w = {};
+  Object.entries(lens).forEach(([title, len]) => {
+    const denom = mediaProgressDenom(detailByTitle[title]);
+    if (denom > 0) w[title] = (len / L) * 100 / denom;
+  });
+  return w;
+}
 
 // Unpack a daily series into the parallel arrays the chart plots. Always one
 // bar per day, however long the title runs. `splitSource` is an array parallel
@@ -5751,16 +5984,21 @@ function detailSeries(daily, splitSource) {
 // Stacked bar segments, one per split member. `members` is [{key,color,label}] —
 // milestones for media detail, books for a series — and is the single source of
 // truth for both this and the per-member speed lines below.
+//
+// `scale` is a number, or a function of the member key when members convert at
+// different rates (a series' Percent view: each book has its own weight). A
+// member whose scale is 0 has nothing to plot and gets no dataset.
 function splitBarDatasets(split, members, field, scale, stackName) {
+  const scaleOf = typeof scale === 'function' ? scale : () => scale;
   return members
-    .filter(o => split.some(m => m[o.key] && m[o.key][field] > 0))
+    .filter(o => scaleOf(o.key) > 0 && split.some(m => m[o.key] && m[o.key][field] > 0))
     .map(o => ({
       label: o.label,
       // Not a Chart.js option — it's how the tooltip filter maps a hovered
       // dataset back to its member to ask whether that member was read in the
       // hovered bucket (see bucketHasMember in renderDetailMetricChart).
       memberKey: o.key,
-      data: split.map(m => ((m[o.key] && m[o.key][field]) || 0) * scale),
+      data: split.map(m => ((m[o.key] && m[o.key][field]) || 0) * scaleOf(o.key)),
       backgroundColor: o.color,
       stack: stackName,
       borderRadius: 3,
@@ -5843,6 +6081,9 @@ function syncDetailMetricSeg(view, avail) {
       const ok = avail[b.dataset.metric];
       b.disabled = !ok;
       b.classList.toggle('active', ok && b.dataset.metric === detailMetric);
+      // Percent only exists for a title with a completion bar, so it's hidden
+      // rather than greyed out on every title that has none.
+      if (b.dataset.metric === 'percent') b.style.display = ok ? '' : 'none';
     });
   }
   // Cumulative is off the table for Speed (a running total of a rate is
@@ -5870,7 +6111,8 @@ function setDetailView(view, v) {
 function renderDetailMetricChart(view) {
   const cfg = detailChartCfg[view];
   if (!cfg) return;
-  const { key, canvasId, daily, splitOn, splitMembers, stackName, splitSource, splitLabelId } = cfg;
+  const { key, canvasId, daily, splitOn, splitMembers, stackName, splitSource, splitLabelId,
+          progressLen, pctWeights } = cfg;
 
   destroyChart(key);
   if (!daily || !daily.length) {
@@ -5881,11 +6123,23 @@ function renderDetailMetricChart(view) {
   const { labels, chars, secs, split } = detailSeries(daily, splitSource);
   const speed   = chars.map((c, i) => secs[i] > 0 && c > 0 ? c / (secs[i] / 3600) : 0);
   const rolling = twRolling(chars, secs, 7);
+  // Percent: each day's chars as a share of the completion bar's length
+  // (mediaProgressDenom). Same chars the Chars view plots, rescaled — so a split
+  // stacks the same way and the cumulative curve is the bar filling up. A series
+  // has no one length: it passes a weight per book (seriesPctWeights) instead,
+  // and a day sums its books' chars at their own weights.
+  const pctScale = progressLen > 0 ? 100 / progressLen : 0;
+  const pctOf    = pctWeights ? (k => pctWeights[k] || 0) : pctScale;
+  const pct      = pctWeights
+    ? split.map(s => Object.entries(s)
+        .reduce((a, [k, v]) => a + (v.chars || 0) * (pctWeights[k] || 0), 0))
+    : chars.map(c => c * pctScale);
 
   const avail = {
-    time:  secs.some(v => v > 0),
-    chars: chars.some(v => v > 0),
-    speed: speed.some(v => v > 0),
+    time:    secs.some(v => v > 0),
+    chars:   chars.some(v => v > 0),
+    speed:   speed.some(v => v > 0),
+    percent: pct.some(v => v > 0),
   };
   if (!avail[detailMetric]) detailMetric = avail.time ? 'time' : (avail.chars ? 'chars' : 'time');
   syncDetailMetricSeg(view, avail);
@@ -5924,15 +6178,19 @@ function renderDetailMetricChart(view) {
   // total REPLACES the bars on the one axis, and time is HOURS at every rollup —
   // not the bar view's minutes, which a title-sized total would read in the
   // thousands of.
+  //
+  // Cumulative Percent is the completion bar over time: it ends where the bar
+  // sits now (100% on a Completed title).
   const cumCfg = () => {
+    const asPct   = metric === 'percent';
     const asChars = metric === 'chars';
-    const color   = asChars ? CT.success : CT.accent;
+    const color   = asPct ? CT.pink : (asChars ? CT.success : CT.accent);
     return {
       type: 'line',
       legendItems: seg ? seg.active : null,
       datasets: [{
-        label: asChars ? 'Characters' : 'Time',
-        data: statsCumSeries({ chars, secs }, asChars),
+        label: asPct ? 'Percent' : (asChars ? 'Characters' : 'Time'),
+        data: asPct ? statsCumSeries({ chars: pct }, true) : statsCumSeries({ chars, secs }, asChars),
         borderColor: color,
         // No area fill under a segmented line — one flat tint would contradict
         // the colors the line is shifting through. Unsplit, it fills like Stats.
@@ -5945,8 +6203,11 @@ function renderDetailMetricChart(view) {
         // overshoots into a dip on a flat stretch — reading that went backwards.
         tension: 0, ...segC(1),
       }],
-      yTick: asChars ? (v => fmtChars(v)) : (v => fmtHourTick(v)),
-      tip:   asChars ? (c => `Total: ${fmtChars(Math.round(c.raw))} chars`)
+      yTick: asPct   ? ((v, i, t) => fmtTick(v, t, '%'))
+           : asChars ? (v => fmtChars(v))
+                     : (v => fmtHourTick(v)),
+      tip:   asPct   ? (c => `Total: ${fmtSharePct(c.raw)}%`)
+           : asChars ? (c => `Total: ${fmtChars(Math.round(c.raw))} chars`)
                      : (c => `Total: ${fmtTime(c.raw * 3600)}`),
       foot:  undefined,
     };
@@ -5972,6 +6233,16 @@ function renderDetailMetricChart(view) {
       yTick: v => fmtChars(v),
       tip:   c => `${doSplit ? c.dataset.label + ': ' : ''}${fmtChars(Math.round(c.raw))} chars`,
       foot:  c => `Total: ${fmtChars(Math.round(c.reduce((a, x) => a + x.raw, 0)))}`,
+    }),
+    percent: () => ({
+      type: 'bar',
+      datasets: doSplit
+        ? splitBarDatasets(split, members, 'chars', pctOf, stackName)
+        : [{ label: 'Percent', data: pct, backgroundColor: CT.pink,
+             borderRadius: 3, borderSkipped: false }],
+      yTick: (v, i, t) => fmtTick(v, t, '%'),
+      tip:   c => `${doSplit ? c.dataset.label + ': ' : ''}${fmtSharePct(c.raw)}%`,
+      foot:  c => `Total: ${fmtSharePct(c.reduce((a, x) => a + x.raw, 0))}%`,
     }),
     speed: () => {
       // Two purple lines: the raw daily dotted and dimmed, the 7d trend solid on
@@ -6076,6 +6347,7 @@ function renderDetailChart(daily, isGSM) {
     splitSource: daily.map(r => r.by_milestone || {}),
     splitMembers: milestoneMembers,
     stackName: 'milestone',
+    progressLen: mediaProgressDenom(currentDetailData),
   };
   renderDetailMetricChart('detail');
 }
@@ -7440,15 +7712,19 @@ async function init() {
     defaultDate:   today(),
     disableMobile: true,
   });
+  // onChange as well as the inputs' own onchange: the goal dialog's summary
+  // has to follow a date picked from the calendar, whichever event arrives.
   flatpickr('#goal-deadline', {
     dateFormat:    'Y-m-d',
     minDate:       'today',
     disableMobile: true,
+    onChange:      () => onGoalDatesChange(),
   });
   flatpickr('#goal-start', {
     dateFormat:    'Y-m-d',
     maxDate:       'today',
     disableMobile: true,
+    onChange:      () => onGoalDatesChange(),
   });
 
   await buildLogPage();
@@ -8000,13 +8276,19 @@ function renderMilestoneDetail(d) {
     </div>
   `;
 
-  renderMilestoneCharts(d.daily || []);
+  // Percent is measured against the WHOLE title's bar, not the milestone's own
+  // span — the same basis as the "% of the bar" figure the milestone list shows.
+  // The parent detail is the one this view was opened from (or a refresh of it
+  // stashed while we're here).
+  const parent = [_pendingDetail, currentDetailData].find(p => p && p.title === d.title);
+  renderMilestoneCharts(d.daily || [], mediaProgressDenom(parent));
   document.getElementById('milestone-session-count').textContent = `(${d.session_count})`;
   setDetailSessions('milestone', d.daily || []);
 }
 
-function renderMilestoneCharts(daily) {
+function renderMilestoneCharts(daily, progressLen = 0) {
   detailChartCfg.milestone = {
+    progressLen,
     key: 'milestone', canvasId: 'chart-milestone-main', segId: 'milestone-metric-seg',
     viewSegId: 'milestone-view-seg',
     splitLabelId: null,
@@ -8953,6 +9235,441 @@ async function deleteToReadCategory() {
   const r = await window.pywebview.api.delete_toread_category(toreadActiveCat);
   if (r.ok) { toreadActiveCat = r.moved_to; await loadToRead(); }
   else setStatus(r.error || 'Could not delete category');
+}
+
+// ── Wrapped ────────────────────────────────────────────────────────────────
+// A year or month in review, as story slides (Stats → Wrapped). The payload,
+// Api.get_wrapped, is sliced from the Stats page's own per-day maps — rollover
+// attribution, the manual shave, chars exclusion and time_excluded are already
+// applied — so nothing here derives a figure; it formats and lays out. Speeds
+// arrive already divided (chars total ÷ time total, on the backend).
+let wrData    = null;              // the payload on screen
+let wrSlides  = [];                // [{hue, html}] built from wrData
+let wrIndex   = 0;
+let wrKind    = 'year';
+let wrPeriods = { years: [], months: [] };
+
+const WR_MONTHS = ['January','February','March','April','May','June','July',
+                   'August','September','October','November','December'];
+const WR_DOW    = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+function wrReduced() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+function wrMonthName(key) { return WR_MONTHS[+String(key).slice(5, 7) - 1] || ''; }
+function wrPeriodLabel(p) { return p.length === 4 ? p : `${wrMonthName(p)} ${p.slice(0, 4)}`; }
+function wrLongDate(iso) {
+  return dateFromISO(iso).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+}
+function wrRange(a, b) { return a === b ? fmtShortDate(a) : `${fmtShortDate(a)} – ${fmtShortDate(b)}`; }
+function wrPrevName(d) {
+  const p = d.prev.period;
+  if (d.kind === 'year') return p;
+  return p.slice(0, 4) === d.period.slice(0, 4) ? wrMonthName(p) : wrPeriodLabel(p);
+}
+
+// Big-figure formatters. HTML with the unit in <small>, because the count-up
+// rewrites them every frame. Floors like fmtTime, so the figure never reads a
+// minute ahead of the Stats page's.
+function wrFmt(v, fmt) {
+  if (fmt === 'time') {
+    const t = Math.floor(v), h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60);
+    return h > 0 ? `${h}<small>h</small> ${m}<small>m</small>` : `${m}<small>m</small>`;
+  }
+  if (fmt === 'chars') {
+    if (v >= 1e6) return `${(v / 1e6).toFixed(2)}<small>mil</small>`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}<small>k</small>`;
+    return String(Math.round(v));
+  }
+  return Math.round(v).toLocaleString();
+}
+function wrCount(v, fmt) {
+  return `<span class="wr-count" data-to="${Number(v) || 0}" data-fmt="${fmt}">${wrFmt(Number(v) || 0, fmt)}</span>`;
+}
+function wrCountUp(el) {
+  const to = Number(el.dataset.to) || 0, fmt = el.dataset.fmt;
+  if (wrReduced() || to <= 0) { el.innerHTML = wrFmt(to, fmt); return; }
+  const t0 = performance.now(), dur = 1100;
+  const tick = now => {
+    const p = Math.min(1, (now - t0) / dur);
+    el.innerHTML = wrFmt(p >= 1 ? to : to * (1 - Math.pow(1 - p, 3)), fmt);
+    if (p < 1 && el.isConnected) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+// "▲ 18.2% vs 2025". A period still under way is compared against the WHOLE
+// previous one, and says so, rather than pretending the two are like for like.
+function wrDelta(cur, prev, d) {
+  if (!d.prev.has_data || !(prev > 0)) return '';
+  const pct = (cur - prev) / prev * 100;
+  const dir = pct >= 0.05 ? 'up' : pct <= -0.05 ? 'down' : '';
+  const arrow = dir === 'up' ? '▲ ' : dir === 'down' ? '▼ ' : '';
+  const vs = d.in_progress ? `all of ${wrPrevName(d)}` : wrPrevName(d);
+  return `<div class="wr-delta ${dir}"><b>${arrow}${fmtPct(Math.abs(pct))}%</b> vs ${escHtml(vs)}</div>`;
+}
+
+// Bar strip. Each column is a track the fill grows inside, so labels never
+// push a tall bar out of the box.
+function wrBars(cols, cls = '') {
+  const max = Math.max(0, ...cols.map(c => c.v)) || 1;
+  const stagger = cols.length > 14 ? 18 : 45;
+  return `<div class="wr-bars ${cls}">` + cols.map((c, i) => {
+    const h = c.v > 0 ? Math.max(c.v / max * 100, 2) : 0;
+    return `<div class="wr-col${c.best ? ' best' : ''}${c.future ? ' future' : ''}" title="${escHtml(c.tip || '')}">` +
+      `<div class="wr-track"><div class="wr-fill" style="height:${h}%;transition-delay:${i * stagger}ms"></div>` +
+      (c.val ? `<div class="wr-col-val" style="bottom:calc(${h}% + 5px)">${escHtml(c.val)}</div>` : '') +
+      `</div><div class="wr-col-lbl">${escHtml(c.lbl || '')}</div></div>`;
+  }).join('') + '</div>';
+}
+
+// Readable ink on a heatmap cell: the ramp runs dark→bright in Dark and
+// bright→dark in Paper Light, so the number's colour follows the cell's.
+function wrInk(color) {
+  let r, g, b;
+  const m = /rgb\((\d+),\s*(\d+),\s*(\d+)/.exec(color || '');
+  if (m) [r, g, b] = [+m[1], +m[2], +m[3]];
+  else {
+    const n = parseInt(String(color || '').replace('#', ''), 16);
+    if (isNaN(n)) return 'var(--dim)';
+    [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#15171B' : '#F2F3F5';
+}
+
+function wrYearHeat(d) {
+  const y = +d.period;
+  const first = new Date(y, 0, 1), last = new Date(y, 11, 31);
+  let cells = '<i class="out"></i>'.repeat((first.getDay() + 6) % 7);   // Monday-first rows
+  for (const dt = new Date(first); dt <= last; dt.setDate(dt.getDate() + 1)) {
+    const iso = isoDateFromObj(dt), fut = iso > d.through, s = fut ? 0 : (d.days[iso] || 0);
+    cells += `<i${fut ? ' class="future"' : ''} style="background:${heatmapColor(s)}" ` +
+             `title="${fmtShortDate(iso)}${s > 0 ? ' · ' + fmtTime(s) : ''}"></i>`;
+  }
+  return `<div class="wr-heat">${cells}</div>`;
+}
+
+function wrMonthCal(d) {
+  const [y, m] = d.period.split('-').map(Number);
+  let html = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<i class="head">${x}</i>`).join('');
+  html += '<i class="out"></i>'.repeat((new Date(y, m - 1, 1).getDay() + 6) % 7);
+  d.buckets.forEach(b => {
+    const s = b.future ? 0 : b.secs, bg = heatmapColor(s);
+    html += `<i style="background:${bg};color:${wrInk(bg)}${b.future ? ';opacity:.35' : ''}" ` +
+            `title="${fmtShortDate(b.key)}${s > 0 ? ' · ' + fmtTime(s) : ''}">${+b.key.slice(8)}</i>`;
+  });
+  return `<div class="wr-cal">${html}</div>`;
+}
+
+function wrCover(r, i) {
+  if (r.image) return `<div class="wr-cover"><img src="${escHtml(r.image)}" alt="" draggable="false"></div>`;
+  const glyph = Array.from(String(r.display_title || '?').trim())[0] || '?';
+  return `<div class="wr-cover" style="background:${STREAM_PALETTE[i % STREAM_PALETTE.length]}">${escHtml(glyph)}</div>`;
+}
+
+function buildWrappedSlides(d) {
+  const year   = d.kind === 'year';
+  const noun   = year ? 'year' : 'month';
+  const name   = year ? d.period : wrMonthName(d.period);
+  const soFar  = d.in_progress ? ' so far' : '';
+  const slides = [];
+  const add = (hue, html) => slides.push({ hue, html });
+
+  // 1 — cover
+  add('accent', `
+    <div class="wr-kicker">Konseki Wrapped</div>
+    <div class="wr-big wr-hero">${year ? d.period : `${wrMonthName(d.period)}<small>${d.period.slice(0, 4)}</small>`}</div>
+    <div class="wr-lead">Your ${noun} in Japanese</div>
+    ${d.in_progress ? `<div class="wr-sub">So far — through ${escHtml(wrLongDate(d.through))}.</div>` : ''}
+    <div class="wr-note">Click, or press →, to go on</div>`);
+
+  if (!(d.secs > 0) && !(d.chars > 0)) {
+    add('dim', `<div class="wr-lead">Nothing logged in ${escHtml(wrPeriodLabel(d.period))}.</div>`);
+    return slides;
+  }
+
+  // 2 — time
+  const perActive = d.active_days ? d.secs / d.active_days : 0;
+  add('accent', `
+    <div class="wr-kicker">Time</div>
+    <div class="wr-lead">You spent</div>
+    <div class="wr-big">${wrCount(d.secs, 'time')}</div>
+    <div class="wr-sub">immersed in Japanese${soFar}.</div>
+    ${d.secs >= 86400 ? `<div class="wr-sub">That's <b>${fmtFixed(d.secs / 86400, 1)} days</b> around the clock.</div>` : ''}
+    ${perActive > 0 ? `<div class="wr-sub"><b>${fmtTime(perActive)}</b> on an average day you showed up.</div>` : ''}
+    ${wrDelta(d.secs, d.prev.secs, d)}`);
+
+  // 3 — characters
+  if (d.chars > 0) add('success', `
+    <div class="wr-kicker">Characters</div>
+    <div class="wr-lead">You read</div>
+    <div class="wr-big">${wrCount(d.chars, 'chars')}</div>
+    <div class="wr-sub">characters — <b>${Math.round(d.chars).toLocaleString()}</b> of them${soFar}${
+      d.cph > 0 ? `, at <b>${d.cph.toLocaleString()}</b> an hour` : ''}.</div>
+    ${wrDelta(d.chars, d.prev.chars, d)}`);
+
+  // 4 — shape of the period
+  if (year) {
+    const best = d.best_month && d.best_month.key;
+    const cols = d.buckets.map(b => ({
+      v: b.secs, lbl: wrMonthName(b.key).slice(0, 3), best: b.key === best, future: b.future,
+      val: b.key === best ? fmtTime(b.secs) : '',
+      tip: `${wrMonthName(b.key)} · ${b.future ? 'still to come' : fmtTime(b.secs)}`,
+    }));
+    add('warn', `
+      <div class="wr-kicker">Month by month</div>
+      <div class="wr-lead">${best ? `<b>${wrMonthName(best)}</b> was your biggest month` : 'Month by month'}</div>
+      ${wrBars(cols)}
+      ${d.best_day ? `<div class="wr-sub">Biggest single day: <b>${escHtml(wrLongDate(d.best_day.date))}</b> — ${fmtTime(d.best_day.secs)}.</div>` : ''}
+      ${d.best_week ? `<div class="wr-sub">Best week: from <b>${fmtShortDate(d.best_week.start)}</b> — ${fmtTime(d.best_week.secs)}.</div>` : ''}`);
+  } else {
+    const best = d.best_day && d.best_day.date;
+    const cols = d.buckets.map(b => ({
+      v: b.secs, lbl: (+b.key.slice(8) % 5 === 1 || b.key === best) ? String(+b.key.slice(8)) : '',
+      best: b.key === best, future: b.future, val: b.key === best ? fmtTime(b.secs) : '',
+      tip: `${fmtShortDate(b.key)} · ${b.future ? 'still to come' : fmtTime(b.secs)}`,
+    }));
+    add('warn', `
+      <div class="wr-kicker">Day by day</div>
+      <div class="wr-lead">${best ? `Your biggest day was <b>${escHtml(wrLongDate(best))}</b>` : 'Day by day'}</div>
+      ${wrBars(cols, 'dense')}
+      ${d.best_day ? `<div class="wr-sub"><b>${fmtTime(d.best_day.secs)}</b> in one day.</div>` : ''}`);
+  }
+
+  // 5 — consistency
+  const pct = d.elapsed_days ? d.active_days / d.elapsed_days * 100 : 0;
+  add('purple', `
+    <div class="wr-kicker">Consistency</div>
+    <div class="wr-lead">You showed up on</div>
+    <div class="wr-big">${wrCount(d.active_days, 'int')}<small class="word">day${d.active_days === 1 ? '' : 's'}</small></div>
+    <div class="wr-sub">out of ${d.elapsed_days}${soFar} — <b>${fmtPct(pct)}%</b>.${
+      d.streak.days > 1 ? ` Longest run: <b>${d.streak.days} days in a row</b>, ${wrRange(d.streak.start, d.streak.end)}.` : ''}</div>
+    ${year ? wrYearHeat(d) : wrMonthCal(d)}`);
+
+  // 6 — weekday. A week's worth of active days or it's just noise.
+  if (d.active_days >= 7) {
+    const avgs = d.weekdays.map(w => w.avg);
+    const bi = avgs.indexOf(Math.max(...avgs));
+    add('pink', `
+      <div class="wr-kicker">Your rhythm</div>
+      <div class="wr-lead">Your day was</div>
+      <div class="wr-big">${WR_DOW[bi]}</div>
+      <div class="wr-sub"><b>${fmtTime(avgs[bi])}</b> on an average ${WR_DOW[bi]}.</div>
+      ${wrBars(d.weekdays.map((w, i) => ({
+        v: w.avg, lbl: WR_DOW[i].slice(0, 3), best: i === bi,
+        tip: `${fmtTime(w.avg)} on an average ${WR_DOW[i]}`,
+      })), 'short')}`);
+  }
+
+  // 7 — speed
+  if (d.speed) {
+    const s = d.speed, up = s.to > s.from;
+    const chg = (s.to - s.from) / s.from * 100;
+    const fromL = year ? wrMonthName(s.from_key) : wrPrevName(d);
+    const toL   = year ? wrMonthName(s.to_key)   : name;
+    const rated = year ? d.buckets.filter(b => b.cph > 0) : [];
+    add('success', `
+      <div class="wr-kicker">Reading speed</div>
+      <div class="wr-lead">${up ? 'You got faster' : 'Your reading pace'}</div>
+      <div class="wr-big">${s.from.toLocaleString()}<span class="wr-arrow">→</span>${wrCount(s.to, 'int')}</div>
+      <div class="wr-sub">characters an hour, ${escHtml(fromL)} → ${escHtml(toL)}${
+        Math.abs(chg) >= 0.05 ? ` — <b>${chg > 0 ? '+' : '−'}${fmtPct(Math.abs(chg))}%</b>` : ''}.</div>
+      ${rated.length >= 3 ? wrBars(rated.map(b => ({
+        v: b.cph, lbl: wrMonthName(b.key).slice(0, 3), best: b.key === s.to_key,
+        tip: `${wrMonthName(b.key)} · ${b.cph.toLocaleString()} chars/hour`,
+      })), 'short') : ''}`);
+  }
+
+  // 8 — top titles
+  if (d.top_titles.length) {
+    const top = d.top_titles;
+    const share = d.secs > 0 ? top[0].secs / d.secs * 100 : 0;
+    add('pink', `
+      <div class="wr-kicker">Top titles</div>
+      <div class="wr-lead">What you spent it on</div>
+      <div class="wr-titles">${top.map((r, i) => `
+        <div class="wr-title" style="transition-delay:${120 + i * 90}ms">
+          <div class="wr-rank">${i + 1}</div>${wrCover(r, i)}
+          <div class="wr-tmeta">
+            <div class="wr-tname">${escHtml(r.display_title)}${r.new ? '<span class="wr-badge">New</span>' : ''}${
+              r.volumes > 1 ? `<span class="wr-badge series">${r.volumes} vols</span>` : ''}</div>
+            <div class="wr-tsub">${[r.chars > 0 ? `${fmtChars(r.chars)} chars` : '',
+              `${r.days} day${r.days === 1 ? '' : 's'}`,
+              r.cph > 0 ? `${r.cph.toLocaleString()}/h` : ''].filter(Boolean).join(' · ')}</div>
+          </div>
+          <div class="wr-tnum">${fmtTime(r.secs)}</div>
+        </div>`).join('')}</div>
+      <div class="wr-sub" style="margin-top:16px">${
+        share >= 1 ? `<b>${escHtml(top[0].display_title)}</b> took ${fmtPct(share)}% of your ${noun}. ` : ''}${
+        d.title_count > top.length ? `${d.title_count} titles in all.` : ''}</div>`);
+  }
+
+  // 9 — started & finished
+  if (d.new_titles > 0 || d.finished.length) {
+    add('accent', `
+      <div class="wr-kicker">Started &amp; finished</div>
+      <div class="wr-pair">
+        ${d.new_titles > 0 ? `<div><div class="wr-big">${wrCount(d.new_titles, 'int')}</div><div class="wr-sub">new title${d.new_titles === 1 ? '' : 's'} started</div></div>` : ''}
+        ${d.finished.length ? `<div><div class="wr-big">${wrCount(d.finished.length, 'int')}</div><div class="wr-sub">finished</div></div>` : ''}
+      </div>
+      ${d.finished.length ? `<div class="wr-covers">${d.finished.map((f, i) => `
+        <figure title="${escHtml(f.display_title)} — finished ${fmtShortDate(f.date)} · ${fmtTime(f.secs)}">
+          ${wrCover(f, i)}<figcaption>${escHtml(f.display_title)}</figcaption>
+        </figure>`).join('')}</div>` : ''}`);
+  }
+
+  // 10 — activity mix, only when there's a mix
+  if (d.activity.length > 1) {
+    const tot = d.activity.reduce((a, x) => a + x.secs, 0) || 1;
+    add('warn', `
+      <div class="wr-kicker">The mix</div>
+      <div class="wr-lead">${escHtml(d.activity[0].type)} led the way</div>
+      <div class="wr-stack">${d.activity.map(a =>
+        `<i style="width:${a.secs / tot * 100}%;background:${acolor(a.type)}" title="${escHtml(a.type)} · ${fmtTime(a.secs)}"></i>`).join('')}</div>
+      <div class="wr-legend">${d.activity.map(a =>
+        `<span><i style="background:${acolor(a.type)}"></i>${escHtml(a.type)} <b>${fmtTime(a.secs)}</b></span>`).join('')}</div>`);
+  }
+
+  // 11 — lifetime marks crossed
+  if (d.milestones.length) {
+    add('purple', `
+      <div class="wr-kicker">Milestones</div>
+      <div class="wr-lead">Lifetime hours you passed this ${noun}</div>
+      <div class="wr-marks">${d.milestones.map(m =>
+        `<div class="wr-mark"><b>${m.hours}h</b><span>${fmtShortDate(m.date)}</span></div>`).join('')}</div>
+      <div class="wr-sub" style="margin-top:20px">From <b>${fmtTime(d.life_secs_before)}</b> to <b>${fmtTime(d.life_secs_after)}</b> all-time.</div>`);
+  }
+
+  // 12 — Anki
+  if (d.cards > 0 || d.notes > 0) {
+    add('pink', `
+      <div class="wr-kicker">Anki</div>
+      <div class="wr-pair">
+        ${d.cards > 0 ? `<div><div class="wr-big">${wrCount(d.cards, 'int')}</div><div class="wr-sub">cards reviewed</div></div>` : ''}
+        ${d.notes > 0 ? `<div><div class="wr-big">${wrCount(d.notes, 'int')}</div><div class="wr-sub">notes added</div></div>` : ''}
+      </div>`);
+  }
+
+  // 13 — the card
+  const stat = (l, v, s = '') => `<div class="wr-stat"><div class="l">${l}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
+  add('accent', `
+    <div class="wr-card">
+      <div class="wr-card-head">
+        <div class="wr-card-title">${escHtml(wrPeriodLabel(d.period))}<span>in Japanese${soFar}</span></div>
+        <div class="wr-card-brand">痕跡</div>
+      </div>
+      <div class="wr-card-grid">
+        ${stat('Time', fmtTime(d.secs), d.active_days ? `${fmtTime(perActive)} / active day` : '')}
+        ${stat('Characters', d.chars > 0 ? fmtChars(d.chars) : '—', d.cph > 0 ? `${d.cph.toLocaleString()} / hour` : '')}
+        ${stat('Active days', `${d.active_days}`, `of ${d.elapsed_days} · ${fmtPct(pct)}%`)}
+        ${stat('Longest streak', `${d.streak.days} day${d.streak.days === 1 ? '' : 's'}`, d.streak.days ? wrRange(d.streak.start, d.streak.end) : '')}
+        ${stat('Best day', d.best_day ? fmtTime(d.best_day.secs) : '—', d.best_day ? fmtShortDate(d.best_day.date) : '')}
+        ${year
+          ? stat('Best month', d.best_month ? wrMonthName(d.best_month.key) : '—', d.best_month ? fmtTime(d.best_month.secs) : '')
+          : stat('Titles', `${d.title_count}`, d.new_titles ? `${d.new_titles} new` : '')}
+      </div>
+      ${d.top_titles.length ? `<div class="wr-card-top">${d.top_titles.slice(0, 3).map((r, i) =>
+        `<div><em>${i + 1}</em><span>${escHtml(r.display_title)}</span><b>${fmtTime(r.secs)}</b></div>`).join('')}</div>` : ''}
+    </div>
+    <button class="wr-again" onclick="event.stopPropagation();showWrappedSlide(0)">↺ Watch again</button>`);
+
+  return slides;
+}
+
+async function openWrapped(period) {
+  document.getElementById('wrapped-overlay').hidden = false;
+  document.addEventListener('keydown', onWrappedKey);
+  await loadWrapped(period || null);
+}
+
+function closeWrapped() {
+  document.getElementById('wrapped-overlay').hidden = true;
+  document.removeEventListener('keydown', onWrappedKey);
+}
+
+async function loadWrapped(period) {
+  const stage = document.getElementById('wr-stage');
+  const sel = document.getElementById('wr-period');
+  if (sel) sel.blur();           // arrow keys belong to the slides again
+  stage.innerHTML = '<section class="wr-slide on"><div class="wr-sub">Gathering your numbers…</div></section>';
+  document.getElementById('wr-progress').innerHTML = '';
+  let d;
+  try { d = await window.pywebview.api.get_wrapped(period); }
+  catch (e) { d = { ok: false, error: String(e) }; }
+  if (d && d.periods) wrPeriods = d.periods;
+  if (!d || !d.ok) {
+    stage.innerHTML = `<section class="wr-slide on"><div class="wr-lead">${escHtml((d && d.error) || 'Could not load Wrapped.')}</div></section>`;
+    return;
+  }
+  wrData = d;
+  wrKind = d.kind;
+  syncWrappedPicker();
+  wrSlides = buildWrappedSlides(d);
+  stage.innerHTML = wrSlides.map((s, i) =>
+    `<section class="wr-slide" style="--wr-hue:var(--${s.hue})">${s.html}</section>`).join('');
+  document.getElementById('wr-progress').innerHTML = wrSlides.map((_, i) =>
+    `<span onclick="showWrappedSlide(${i})"></span>`).join('');
+  showWrappedSlide(0);
+}
+
+function syncWrappedPicker() {
+  document.querySelectorAll('#wr-kind-seg .seg-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.kind === wrKind));
+  const list = wrKind === 'year' ? wrPeriods.years : wrPeriods.months;
+  const cur = (wrPeriods.today || '');
+  document.getElementById('wr-period').innerHTML = list.map(p => {
+    const live = wrKind === 'year' ? p === cur.slice(0, 4) : p === cur.slice(0, 7);
+    return `<option value="${p}"${wrData && p === wrData.period ? ' selected' : ''}>${
+      escHtml(wrPeriodLabel(p))}${live ? ' (so far)' : ''}</option>`;
+  }).join('');
+}
+
+// Switching Year ⇄ Month keeps your place: a month opens on the latest month of
+// the year you were looking at, a year on the year of the month.
+function setWrappedKind(kind) {
+  if (kind === wrKind) return;
+  const list = kind === 'year' ? wrPeriods.years : wrPeriods.months;
+  if (!list.length) return;
+  const y = wrData ? wrData.period.slice(0, 4) : '';
+  const p = kind === 'month' ? (list.find(m => m.startsWith(y)) || list[0])
+                             : (list.includes(y) ? y : list[0]);
+  loadWrapped(p);
+}
+
+function showWrappedSlide(i) {
+  if (!wrSlides.length) return;
+  wrIndex = Math.max(0, Math.min(wrSlides.length - 1, i));
+  const slides = document.querySelectorAll('#wr-stage .wr-slide');
+  slides.forEach((el, j) => el.classList.toggle('on', j === wrIndex));
+  document.querySelectorAll('#wr-progress span').forEach((el, j) => {
+    el.classList.toggle('done', j < wrIndex);
+    el.classList.toggle('on', j === wrIndex);
+  });
+  document.getElementById('wrapped-overlay').style.setProperty('--wr-hue', `var(--${wrSlides[wrIndex].hue})`);
+  document.querySelector('.wr-nav-prev').disabled = wrIndex === 0;
+  document.querySelector('.wr-nav-next').disabled = wrIndex === wrSlides.length - 1;
+  const on = slides[wrIndex];
+  if (on) { on.scrollTop = 0; on.querySelectorAll('.wr-count').forEach(wrCountUp); }
+}
+
+function stepWrapped(dir) { showWrappedSlide(wrIndex + dir); }
+
+// Click the left third to go back, anywhere else to go on — the story-viewer
+// convention. Controls inside a slide keep their own clicks.
+function onWrappedStageClick(e) {
+  if (e.target.closest('button, a, select, input')) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  stepWrapped(e.clientX - r.left < r.width / 3 ? -1 : 1);
+}
+
+function onWrappedKey(e) {
+  if (document.getElementById('wrapped-overlay').hidden) return;
+  if (e.key === 'Escape') { closeWrapped(); return; }
+  if (e.target && e.target.tagName === 'SELECT') return;   // let the picker take its arrows
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); stepWrapped(1); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); stepWrapped(-1); }
+  else if (e.key === 'Home') showWrappedSlide(0);
+  else if (e.key === 'End')  showWrappedSlide(wrSlides.length - 1);
 }
 
 if (window.pywebview) {

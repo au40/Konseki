@@ -53,7 +53,8 @@ from db import (
     get_title_streams, get_title_speed_distributions, get_activity_trend,
     get_hour_blocks,
     get_extra_stats, get_range_extra_stats,
-    db_get_goal_progress, db_get_goal_burnup,
+    get_wrapped, get_wrapped_periods,
+    db_get_goal_progress, db_get_goal_burnup, db_goal_milestone_basis,
     db_add_goal, db_update_goal, db_delete_goal, db_finish_goal,
     db_get_custom_categories, db_add_custom_category, db_delete_custom_category,
     db_get_dev_notes, db_add_dev_note, db_delete_dev_note, db_set_dev_note_importance,
@@ -333,6 +334,20 @@ class Api:
     def get_media_shelf(self):
         return get_media_shelf()
 
+    def get_wrapped(self, period=None):
+        """Year ('YYYY') or month ('YYYY-MM') in review. With no period, the
+        current logical year if it has data, else the most recent one."""
+        if not period:
+            years = get_wrapped_periods()["years"]
+            if not years:
+                return {"ok": False, "error": "Nothing logged yet.", "periods": get_wrapped_periods()}
+            cur = get_today()[:4]
+            period = cur if cur in years else years[0]
+        try:
+            return get_wrapped(period)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)}
+
     def get_extra_stats(self):
         return get_extra_stats()
 
@@ -430,6 +445,14 @@ class Api:
         # would pay for it on every pace-view switch otherwise.
         return db_get_goal_burnup(goal_id)
 
+    def get_goal_milestone_basis(self, metric, activity_type=None, start_date=None):
+        # The goal form's milestone preview: lifetime so far, and what the plan
+        # would split the rest from.
+        try:
+            return {"ok": True, **db_goal_milestone_basis(metric, activity_type, start_date)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def add_goal(self, label, metric, target, deadline, chunk_period="daily", activity_type=None, track_chars=False, start_date=None,
                  raise_cap_days=None):
         try:
@@ -440,12 +463,13 @@ class Api:
             return {"ok": False, "error": str(e)}
 
     def update_goal(self, goal_id, label, target, deadline, activity_type=None, track_chars=False, start_date=None,
-                    raise_cap_days=None):
+                    raise_cap_days=None, metric=None, chunk_period=None):
         # The edit form always sends the cap field, so None here means the
-        # user cleared it (auto-raise off), not "leave it alone".
+        # user cleared it (auto-raise off), not "leave it alone". metric /
+        # chunk_period None keep the goal's own (the form sends both).
         try:
             db_update_goal(goal_id, label, float(target), deadline, activity_type, track_chars, start_date,
-                           raise_cap_days)
+                           raise_cap_days, metric=metric, chunk_period=chunk_period)
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}

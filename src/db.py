@@ -2630,6 +2630,349 @@ def get_range_extra_stats(n):
     }
 
 
+# ── Wrapped ───────────────────────────────────────────────────────────────────
+# A year or month in review. Every figure here is a SLICE of a whole-history map
+# that already exists for the Stats page — nothing re-derives an overlay:
+#   _adjusted_day_totals          time + counted chars, attribution + manual shave
+#   get_daily_reading_speed_basis chars/hour basis (both-sides exclusions)
+#   get_daily_activity_series     activity mix, overlay folded into Reading
+#   _title_daily                  per-title days, attribution + manual shave
+#   get_daily_cards               Anki totals (every row, like chars)
+#   get_hour_blocks               lifetime hour marks
+# so a Wrapped figure for a window agrees with the Stats page over that window by
+# construction. Windows are clamped to logical today; a period still under way is
+# flagged `in_progress` and reported "so far".
+
+# Mirrors GRID_HIDDEN_SOURCES in ui.js: pooled buckets (YouTube, Anki) and
+# untitled stopwatch rows are not titles, so they never rank as one.
+_WRAPPED_HIDDEN_SOURCES = {"manual", "youtube", "anki"}
+
+
+def _wrapped_bounds(period):
+    """(kind, start, end, prev_period) for 'YYYY' or 'YYYY-MM'."""
+    period = str(period or "").strip()
+    if re.fullmatch(r"\d{4}", period):
+        y = int(period)
+        return "year", date(y, 1, 1), date(y, 12, 31), str(y - 1)
+    m = re.fullmatch(r"(\d{4})-(\d{2})", period)
+    if m and 1 <= int(m.group(2)) <= 12:
+        y, mo = int(m.group(1)), int(m.group(2))
+        start = date(y, mo, 1)
+        end   = (start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        prev  = (start - timedelta(days=1)).strftime("%Y-%m")
+        return "month", start, end, prev
+    raise ValueError(f"bad period {period!r} (want YYYY or YYYY-MM)")
+
+
+def _wrapped_slice(m, start, end):
+    """Entries of a {date: v} map with start <= date <= end (ISO strings)."""
+    return {d: v for d, v in m.items() if start <= d <= end}
+
+
+def _wrapped_core(start, through, tot, spd, today):
+    """Headline figures for one window, from the shared whole-history maps.
+
+    Active days are days with TIME (secs > 0), the same test as the Stats page's
+    consistency card and the streak; a chars-only backfill day isn't one. An
+    unlogged today is in progress, not missed, so it leaves the denominator."""
+    t     = _wrapped_slice(tot, start, through)
+    secs  = sum(s for _c, s in t.values())
+    chars = sum(c for c, _s in t.values())
+    active = sum(1 for _c, s in t.values() if s > 0)
+    elapsed = (date.fromisoformat(through) - date.fromisoformat(start)).days + 1
+    if through == today and t.get(today, (0, 0))[1] <= 0 and elapsed > 1:
+        elapsed -= 1
+    return {
+        "secs":         secs,
+        "chars":        chars,
+        "active_days":  active,
+        "elapsed_days": max(elapsed, 0),
+        "cph":          _basis_cph(_wrapped_slice(spd, start, through)),
+    }
+
+
+def _wrapped_streak(day_secs, start, through):
+    """Longest run of consecutive active days INSIDE the window, with its ends."""
+    best = (0, None, None)
+    run, run_start = 0, None
+    d, end = date.fromisoformat(start), date.fromisoformat(through)
+    while d <= end:
+        iso = d.isoformat()
+        if day_secs.get(iso, 0) > 0:
+            if run == 0:
+                run_start = iso
+            run += 1
+            if run > best[0]:
+                best = (run, run_start, iso)
+        else:
+            run = 0
+        d += timedelta(days=1)
+    return {"days": best[0], "start": best[1], "end": best[2]}
+
+
+def _title_images(titles):
+    """{title: image} for just these titles. Book cover wins over GSM art, the
+    same precedence get_media_stats uses — fetched narrowly so the payload only
+    carries the covers Wrapped actually shows."""
+    titles = sorted({t for t in titles if t})
+    if not titles:
+        return {}
+    ph  = ",".join("?" * len(titles))
+    out = {}
+    for t, img in _q(f"SELECT title, image_data FROM book_covers WHERE title IN ({ph})", *titles):
+        if img:
+            out[t] = img
+    for t, img in _q(f"SELECT game_name, image_data FROM gsm_games WHERE game_name IN ({ph})", *titles):
+        if img and t not in out:
+            out[t] = img
+    return out
+
+
+def get_wrapped_periods():
+    """Years and months that have any activity, newest first, for the picker."""
+    days = [d for d, (c, s) in _adjusted_day_totals().items() if s > 0 or c > 0]
+    return {
+        "years":  sorted({d[:4] for d in days}, reverse=True),
+        "months": sorted({d[:7] for d in days}, reverse=True),
+        "today":  get_today(),
+    }
+
+
+def get_wrapped(period):
+    """Year ('YYYY') or month ('YYYY-MM') in review. See the section note above
+    for which shared map each figure is sliced from."""
+    kind, start_d, end_d, prev_period = _wrapped_bounds(period)
+    _, today = window_bounds()
+    start, end = start_d.isoformat(), end_d.isoformat()
+    if start > today:
+        return {"ok": False, "error": "That period hasn't started yet."}
+    through = min(end, today)
+
+    tot  = _adjusted_day_totals()                  # {date: (counted chars, secs)}
+    spd  = get_daily_reading_speed_basis(None)     # {date: (chars, secs)} for cph
+    day_secs = {d: s for d, (_c, s) in tot.items()}
+
+    core = _wrapped_core(start, through, tot, spd, today)
+
+    # ── Previous period, for the delta lines ────────────────────────────────
+    _pk, p_start_d, p_end_d, _ = _wrapped_bounds(prev_period)
+    p_start, p_end = p_start_d.isoformat(), p_end_d.isoformat()
+    prev = _wrapped_core(p_start, p_end, tot, spd, today)
+    prev["period"]   = prev_period
+    prev["has_data"] = prev["secs"] > 0 or prev["chars"] > 0
+
+    # ── Shape of the window: buckets, best day/week/month, weekday, streak ──
+    in_win = _wrapped_slice(day_secs, start, through)
+    best_day = _best_day({d: s for d, s in in_win.items() if s > 0})
+    buckets = []
+    if kind == "year":
+        for mo in range(1, 13):
+            key = f"{start_d.year:04d}-{mo:02d}"
+            b_start = f"{key}-01"
+            b_end   = _wrapped_bounds(key)[2].isoformat()
+            fut = b_start > today
+            t   = _wrapped_slice(tot, b_start, min(b_end, through))
+            buckets.append({
+                "key":    key,
+                "secs":   0 if fut else sum(s for _c, s in t.values()),
+                "chars":  0 if fut else sum(c for c, _s in t.values()),
+                "active": 0 if fut else sum(1 for _c, s in t.values() if s > 0),
+                "cph":    0 if fut else _basis_cph(_wrapped_slice(spd, b_start, min(b_end, through))),
+                "spd_secs": 0 if fut else sum(s for _c, s in _wrapped_slice(spd, b_start, b_end).values()),
+                "future": fut,
+            })
+    else:
+        d = start_d
+        while d <= end_d:
+            iso = d.isoformat()
+            c, s = tot.get(iso, (0, 0))
+            buckets.append({"key": iso, "secs": s, "chars": c,
+                            "active": 1 if s > 0 else 0, "future": iso > today})
+            d += timedelta(days=1)
+
+    best_month = None
+    if kind == "year":
+        bm = max(buckets, key=lambda b: b["secs"])
+        if bm["secs"] > 0:
+            best_month = {"key": bm["key"], "secs": bm["secs"]}
+    bw_start, bw_secs = _best_week({d: s for d, s in in_win.items() if s > 0})
+
+    # Average per weekday occurrence, not a raw sum — a month has five of some
+    # weekdays and four of others. Same today-rule as the consistency figure.
+    wk_sum, wk_n = [0.0] * 7, [0] * 7
+    d, end_thr = start_d, date.fromisoformat(through)
+    while d <= end_thr:
+        iso = d.isoformat()
+        if not (iso == today and in_win.get(iso, 0) <= 0):
+            wk_n[d.weekday()]   += 1
+            wk_sum[d.weekday()] += in_win.get(iso, 0)
+        d += timedelta(days=1)
+    weekdays = [{"total": wk_sum[i], "avg": (wk_sum[i] / wk_n[i]) if wk_n[i] else 0}
+                for i in range(7)]
+
+    # ── Activity mix ──────────────────────────────────────────────────────────
+    act = {}
+    for d, types in get_daily_activity_series(None):
+        if start <= d <= through:
+            for t, s in types.items():
+                act[t] = act.get(t, 0) + s
+    activity = [{"type": t, "secs": s}
+                for t, s in sorted(act.items(), key=lambda kv: kv[1], reverse=True) if s > 0]
+
+    # ── Titles ────────────────────────────────────────────────────────────────
+    # Per-title rail: a chars-excluded title keeps its full count here, exactly
+    # as on its media card (CLAUDE.md, media_chars_excluded rule 2).
+    all_daily = _title_daily(None)
+    meta = {t: (src, atype) for t, src, atype in _q(
+        "SELECT title, COALESCE(MAX(CASE WHEN source <> 'manual' THEN source END), 'manual'), "
+        "MAX(activity_type) FROM sessions WHERE title IS NOT NULL AND title <> '' GROUP BY title")}
+    visible = {t: m for t, m in all_daily.items()
+               if meta.get(t, ("manual", None))[0] not in _WRAPPED_HIDDEN_SOURCES}
+    aliases = _get_aliases()
+
+    def _sum(m, lo=None, hi=None):
+        c = s = sc = ss = 0
+        days = 0
+        for dd, (ch, sec) in m.items():
+            if (lo and dd < lo) or (hi and dd > hi):
+                continue
+            if ch > 0 or sec > 0:
+                days += 1
+            c += ch; s += sec
+            if ch > 0 and sec > 0:
+                sc += ch; ss += sec
+        return c, s, days, (int(sc / ss * 3600) if ss > 0 and sc > 0 else 0)
+
+    first_seen, last_seen = {}, {}
+    for t, m in visible.items():
+        act_days = sorted(dd for dd, (ch, sec) in m.items() if ch > 0 or sec > 0)
+        if act_days:
+            first_seen[t], last_seen[t] = act_days[0], act_days[-1]
+    new_set = {t for t, f in first_seen.items() if start <= f <= through}
+
+    # Ranked by series, the way the lifetime charts group: five volumes of one
+    # series is one thing you read this year, not five near-identical rows.
+    to_group, labels = _series_grouping()
+    groups = {}
+    for t, m in visible.items():
+        c, s, _days, _cph = _sum(m, start, through)
+        if c <= 0 and s <= 0:
+            continue
+        groups.setdefault(to_group.get(t, t), {"members": []})["members"].append((t, s))
+    ranked = []
+    for key, g in groups.items():
+        # Day-level merge first, so a day spent on two volumes is one day whose
+        # speed is combined chars over combined secs.
+        c, s, days, cph = _sum(_merge_days({t: visible[t] for t, _s in g["members"]}),
+                               start, through)
+        members = sorted(g["members"], key=lambda ts: ts[1], reverse=True)
+        ranked.append({
+            "key":           key,
+            "titles":        [t for t, _s in members],
+            "display_title": labels.get(key, aliases.get(key, key)),
+            "activity_type": meta.get(members[0][0], (None, None))[1],
+            "secs":          s,
+            "chars":         c,
+            "days":          days,
+            "cph":           cph,
+            "volumes":       len(members) if key.startswith("series:") else 0,
+            "new":           any(t in new_set for t, _s in members),
+        })
+    ranked.sort(key=lambda r: (r["secs"], r["chars"]), reverse=True)
+    top = ranked[:5]
+
+    # Finished: a title marked Completed whose LAST reading day falls in the
+    # window. Not media_completions.completed_at — that's when the button was
+    # pressed, and marking a backlog complete in one sitting would put every
+    # one of them in this month.
+    completed_titles = {t for (t,) in _q("SELECT title FROM media_completions")}
+    finished = []
+    for t in completed_titles:
+        ld = last_seen.get(t)
+        if ld and start <= ld <= through:
+            c, s, days, cph = _sum(visible[t])
+            finished.append({"title": t, "display_title": aliases.get(t, t),
+                             "date": ld, "secs": s, "chars": c, "days": days})
+    finished.sort(key=lambda r: r["date"])
+
+    imgs = _title_images([t for r in top for t in r["titles"]] + [f["title"] for f in finished])
+    for r in top:
+        r["image"] = next((imgs[t] for t in r["titles"] if t in imgs), "")
+        r.pop("titles")
+    for f in finished:
+        f["image"] = imgs.get(f["title"], "")
+
+    # ── Lifetime context: hour marks crossed inside the window ───────────────
+    life_before = sum(s for d, s in day_secs.items() if d < start)
+    life_after  = sum(s for d, s in day_secs.items() if d <= through)
+    milestones = [{"hours": int(b["index"] * b["hours"]), "date": b["end_date"]}
+                  for b in get_hour_blocks(100)
+                  if b["complete"] and start <= b["end_date"] <= through]
+
+    # ── Anki ──────────────────────────────────────────────────────────────────
+    cards = sum(v for dd, v in get_daily_cards(None).items() if start <= dd <= through)
+    notes = (_q1("SELECT COALESCE(SUM(notes_added),0) FROM sessions "
+                 "WHERE session_date>=? AND session_date<=?", start, through) or (0,))[0]
+
+    # ── Speed: where the window started vs where it ended ────────────────────
+    # Year: first vs last month with at least an hour of char-tracked reading
+    # (a 10-minute month is noise). Month: against the previous month's figure.
+    speed = None
+    if kind == "year":
+        rated = [b for b in buckets if b.get("spd_secs", 0) >= 3600 and b["cph"] > 0]
+        if len(rated) >= 2:
+            speed = {"from_key": rated[0]["key"], "from": rated[0]["cph"],
+                     "to_key": rated[-1]["key"], "to": rated[-1]["cph"]}
+    elif prev["cph"] > 0 and core["cph"] > 0:
+        speed = {"from_key": prev_period, "from": prev["cph"],
+                 "to_key": period, "to": core["cph"]}
+    for b in buckets:
+        b.pop("spd_secs", None)
+
+    return {
+        "ok":           True,
+        "kind":         kind,
+        "period":       period,
+        "start":        start,
+        "end":          end,
+        "through":      through,
+        "in_progress":  end >= today,     # today is part of it, and today isn't over
+        **core,
+        "prev":         prev,
+        "best_day":     {"date": best_day[0], "secs": best_day[1]} if best_day else None,
+        "best_week":    {"start": bw_start, "secs": bw_secs} if bw_start else None,
+        "best_month":   best_month,
+        "streak":       _wrapped_streak(in_win, start, through),
+        "buckets":      buckets,
+        "days":         {d: s for d, s in in_win.items() if s > 0},
+        "weekdays":     weekdays,
+        "activity":     activity,
+        "top_titles":   top,
+        "title_count":  len(ranked),
+        "new_titles":   len(new_set),
+        "finished":     finished,
+        "speed":        speed,
+        "milestones":   milestones,
+        "life_secs_before": life_before,
+        "life_secs_after":  life_after,
+        "cards":        int(cards or 0),
+        "notes":        int(notes or 0),
+        "periods":      get_wrapped_periods(),
+    }
+
+
+def _merge_days(daily):
+    """Collapse {title: {date: [c, s]}} into one {date: [c, s]} — day-level
+    merge before any speed is derived (totals first, then divide)."""
+    out = {}
+    for m in daily.values():
+        for d, (c, s) in m.items():
+            cell = out.setdefault(d, [0, 0])
+            cell[0] += c
+            cell[1] += s
+    return out
+
+
 # ── Goals ─────────────────────────────────────────────────────────────────────
 def db_finish_goal(goal_id):
     con = sqlite3.connect(DB_PATH)
@@ -2672,12 +3015,30 @@ def _valid_goal_start(start_date, deadline):
         raise ValueError("Start date must be on or before the deadline")
     return start
 
+# How the goal form's number was entered. daily/weekly/monthly are a pace the
+# form multiplied out to the stored total; 'none' is a total typed directly;
+# 'milestone' is a lifetime total (see _goal_milestone_split). Only 'milestone'
+# changes what target_value means — the card's Daily/Weekly/Monthly view is the
+# page's own switch, not this.
+GOAL_CHUNK_PERIODS = {"daily", "weekly", "monthly", "none", "milestone"}
+
+def _check_milestone_ahead(metric, activity_type, target):
+    """A milestone you've already passed would open as complete, with no plan
+    to split. The form's summary line shows the lifetime figure."""
+    basis = db_goal_milestone_basis(metric, activity_type)
+    if float(target) <= basis["lifetime"]:
+        raise ValueError("Your lifetime total is already past that milestone")
+
 def db_add_goal(label, metric, target, deadline, chunk_period="daily", activity_type=None, track_chars=False, start_date=None,
                 raise_cap_days=None):
     if metric not in SAFE_METRICS:
         raise ValueError(f"Invalid metric: {metric}")
+    if chunk_period not in GOAL_CHUNK_PERIODS:
+        raise ValueError(f"Invalid goal kind: {chunk_period}")
     start = _valid_goal_start(start_date, deadline)
     cap   = _valid_raise_cap(raise_cap_days)
+    if chunk_period == "milestone":
+        _check_milestone_ahead(metric, activity_type, target)
     con = sqlite3.connect(DB_PATH)
     con.execute(
         "INSERT INTO goals "
@@ -2695,24 +3056,52 @@ def db_add_goal(label, metric, target, deadline, chunk_period="daily", activity_
 _KEEP = object()
 
 def db_update_goal(goal_id, label, target, deadline, activity_type, track_chars=False, start_date=None,
-                   raise_cap_days=_KEEP):
+                   raise_cap_days=_KEEP, metric=None, chunk_period=None):
     """`raise_cap_days` left out keeps the goal's auto-raise as it is; None
     switches it off. Switching it on stamps today as `raise_cap_from`; changing
     the cap while it's on keeps the stamp, so the new cap re-derives over the
-    same days rather than restarting."""
-    sets   = "label=?, target_value=?, deadline=?, activity_type=?, track_chars=?"
-    params = [label, float(target), deadline, activity_type or None, 1 if track_chars else 0]
+    same days rather than restarting.
+
+    `metric` and `chunk_period` left out (None) keep the goal's own, so a goal
+    can be turned into another kind — a pace into a milestone — or made to
+    count something else. `target` is always the stored figure for the kind it
+    ends up as (a total, or a lifetime total for a milestone); converting the
+    number is the form's job. A goal that becomes a milestone, or whose
+    milestone changes, is refused if your lifetime total is already past it,
+    as on add — editing only the name of a milestone you've since passed isn't."""
+    con = sqlite3.connect(DB_PATH)
+    row = con.execute(
+        "SELECT metric, chunk_period, target_value, activity_type, raise_cap_days, raise_cap_from "
+        "FROM goals WHERE id=?", (int(goal_id),)).fetchone()
+    con.close()
+    if not row:
+        raise ValueError("That goal no longer exists")
+    old_metric, old_kind, old_target, old_act, old_cap, old_cap_from = row
+    new_metric = metric or old_metric
+    new_kind   = chunk_period or old_kind
+    if new_metric not in SAFE_METRICS:
+        raise ValueError(f"Invalid metric: {new_metric}")
+    if new_kind not in GOAL_CHUNK_PERIODS:
+        raise ValueError(f"Invalid goal kind: {new_kind}")
+    if new_kind == "milestone" and (
+            old_kind != "milestone" or new_metric != old_metric
+            or float(target) != old_target or (activity_type or None) != old_act):
+        _check_milestone_ahead(new_metric, activity_type, target)
+
+    # Characters ride along only on a time goal (the card shows them whenever
+    # the flag is set), so a time goal turned into a chars goal drops it.
+    sets   = "label=?, target_value=?, deadline=?, activity_type=?, track_chars=?, metric=?, chunk_period=?"
+    params = [label, float(target), deadline, activity_type or None,
+              1 if track_chars and new_metric == "time_seconds" else 0, new_metric, new_kind]
     if start_date:
         sets += ", start_date=?"
         params.append(_valid_goal_start(start_date, deadline))
     con = sqlite3.connect(DB_PATH)
     if raise_cap_days is not _KEEP:
         cap = _valid_raise_cap(raise_cap_days)
-        row = con.execute("SELECT raise_cap_days, raise_cap_from FROM goals WHERE id=?",
-                          (int(goal_id),)).fetchone()
-        was_on = bool(row) and row[0] is not None
+        was_on = old_cap is not None
         sets += ", raise_cap_days=?, raise_cap_from=?"
-        params += [cap, None if cap is None else (row[1] if was_on and row[1] else get_today())]
+        params += [cap, None if cap is None else (old_cap_from if was_on and old_cap_from else get_today())]
     params.append(int(goal_id))
     con.execute(f"UPDATE goals SET {sets} WHERE id=?", params)
     con.commit()
@@ -2744,6 +3133,82 @@ def _goal_metric_expr(metric):
         return "COALESCE(notes_added,0)"
     return metric
 
+
+# ── Milestones ────────────────────────────────────────────────────────────────
+# A milestone is a goal whose target is a lifetime total — "2,000h by the end of
+# 2027" — stored as chunk_period='milestone' with target_value = that total. It
+# runs as an ordinary goal over start → deadline whose target is what was still
+# to go when it started: milestone − baseline, the baseline being everything
+# the goal's metric counted before its start date. So the daily share, the
+# period bars, days banked, auto-raise and the projection are the regular
+# goal's, untouched; only the display adds the baseline back on.
+#
+# The baseline is derived on every read, never stored, like auto-raise: a
+# backfill of old history (a GSM-history or ttsu import) lowers what's left to
+# go instead of leaving a stale snapshot behind.
+
+def _goal_lifetime_before(g, before_d, adj=None):
+    """Everything a goal's metric counted on days before `before_d`, on the
+    goal's own basis — the same metric expression, activity filter and net
+    per-day adjustment as `_goal_cumulative`, so baseline + the goal window's
+    `completed` is the running total through the window's end, with no seam at
+    the start date. A rollover displacement from the start date onto the day
+    before lands in the baseline, exactly where the per-day series puts it.
+
+    `before_d` is exclusive. Passing tomorrow gives the lifetime total to date,
+    bounded at logical today the way window_bounds bounds every other figure,
+    so GSM's rollover-window rows at a future calendar date can't leak in."""
+    where  = ["session_date < ?"]
+    params = [before_d.isoformat()]
+    if g.get("activity_type"):
+        where.append("activity_type=?")
+        params.append(g["activity_type"])
+    sql = (f"SELECT COALESCE(SUM({_goal_metric_expr(g['metric'])}),0) FROM sessions "
+           f"WHERE {' AND '.join(where)}")
+    total = (_q1(sql, *params) or (0,))[0] or 0.0
+
+    # GSM is always 'Reading', so attribution applies to Reading goals and to
+    # untyped ones. get_gsm_day_adjustments already folds in the manual time
+    # overlay. Metrics with no adjustment component (notes) get none.
+    apply_attr = (not g.get("activity_type")) or g["activity_type"] == "Reading"
+    idx = {"chars_read": 0, "time_seconds": 1, "cards_mined": 2}.get(g["metric"])
+    if apply_attr and idx is not None:
+        if adj is None:
+            adj = get_gsm_day_adjustments()
+        bound = before_d.isoformat()
+        total += sum(v[idx] for d, v in adj.items() if d < bound)
+    return max(0.0, total)
+
+
+def _goal_milestone_split(g, start_d, adj=None):
+    """(goal, baseline). A milestone comes back as the regular goal it runs as —
+    target = what was still to go at its start — plus the baseline the display
+    adds back on. Any other goal comes back as it is, with a zero baseline."""
+    if g.get("chunk_period") != "milestone":
+        return g, 0.0
+    baseline = _goal_lifetime_before(g, start_d, adj)
+    return {**g, "target": max(0.0, g["target"] - baseline)}, baseline
+
+
+def db_goal_milestone_basis(metric, activity_type=None, start_date=None):
+    """What a milestone would start from: `baseline` (everything before the
+    start date — what the plan splits the rest of the milestone from) and
+    `lifetime` (everything through logical today). Feeds the goal form's preview
+    line and the add-time check that the milestone isn't already behind you."""
+    if metric not in SAFE_METRICS:
+        raise ValueError(f"Invalid metric: {metric}")
+    g       = {"metric": metric, "activity_type": activity_type or None}
+    today_d = get_today_date()
+    try:
+        start_d = datetime.strptime((start_date or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        start_d = today_d
+    adj = get_gsm_day_adjustments()
+    return {"baseline": _goal_lifetime_before(g, start_d, adj),
+            "lifetime": _goal_lifetime_before(g, today_d + timedelta(days=1), adj),
+            "start_date": start_d.isoformat()}
+
+
 def db_get_goal_progress():
     goals     = db_get_goals()
     results   = []
@@ -2763,6 +3228,11 @@ def db_get_goal_progress():
             start_d = datetime.strptime(g["start_date"], "%Y-%m-%d").date()
         except Exception:
             start_d = today_d
+
+        # A milestone runs from here on as the regular goal it splits into (see
+        # _goal_milestone_split); `milestone` keeps the user's lifetime number.
+        milestone = g["target"] if g["chunk_period"] == "milestone" else None
+        g, baseline = _goal_milestone_split(g, start_d, adj)
 
         # For past-deadline goals, don't count sessions recorded after the deadline
         count_up_to = min(today_str, g["deadline"])
@@ -2975,6 +3445,14 @@ def db_get_goal_progress():
             **g,
             "target":          target,       # raised; == base_target with auto-raise off
             "base_target":     base_target,  # what the user set — the edit form's number
+            # Milestones: the milestone only sets the target. target /
+            # base_target / completed / pct above are the goal window's
+            # (milestone − baseline, read from the start date), and the card
+            # and burn-up show that window like any other goal. `milestone` is
+            # the user's own number — what the edit dialog loads, in place of
+            # base_target; `milestone_baseline` is what it was split from.
+            "milestone":          milestone,
+            "milestone_baseline": baseline,
             "raised_by":       raised_by,
             "week_raise":      week_raise,
             "month_raise":     month_raise,
@@ -3128,6 +3606,9 @@ def db_get_goal_burnup(goal_id):
         start_d = datetime.strptime(g["start_date"], "%Y-%m-%d").date()
     except Exception:
         start_d = today_d
+
+    # A milestone plots its goal window like any other goal.
+    g, _ = _goal_milestone_split(g, start_d)
 
     end_d = min(today_d, deadline_d)
     out   = {"id": g["id"], "label": g["label"], "metric": g["metric"],

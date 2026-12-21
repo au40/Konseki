@@ -259,6 +259,14 @@
       <div class="stats-ctrl">
         <h1>Stats</h1>
         <div class="stats-tools">
+        <button class="btn btn-outline btn-sm wr-open-btn" onclick="openWrapped()"
+                title="Your year or month in review">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="flex-shrink:0">
+            <path d="M8 1.5l1.7 3.9 4.2.4-3.2 2.8.9 4.1L8 10.6l-3.6 2.1.9-4.1L2.1 5.8l4.2-.4z"
+                  stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          Wrapped
+        </button>
         <div class="filter-wrap">
           <button id="activity-filter-btn" class="btn btn-outline btn-sm" onclick="toggleActivityFilterPop(event)">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="none" style="flex-shrink:0">
@@ -444,65 +452,11 @@
           </div>
           <div class="goal-head-btns">
             <button class="btn btn-sm btn-seg" style="flex:1;justify-content:center" id="completed-btn" onclick="showCompletedGoals()">Completed</button>
-            <button class="btn btn-sm btn-seg" style="flex:1;justify-content:center" id="new-goal-btn"   onclick="toggleGoalForm()">New Goal</button>
+            <button class="btn btn-sm btn-seg" style="flex:1;justify-content:center" id="new-goal-btn"   onclick="openGoalDialog()">New Goal</button>
           </div>
         </div>
       </div>
       <p class="muted" style="margin:6px 0 20px">Set a target, a deadline, and let the tracker tell you what you need to do each day or week to get there.</p>
-
-      <div class="card" id="goal-form-card" style="margin-bottom:20px;display:none;position:relative">
-        <button onclick="toggleGoalForm()" style="position:absolute;top:12px;right:14px;background:none;border:none;color:var(--dim);font-size:16px;cursor:pointer;line-height:1;padding:0" title="Cancel">✕</button>
-        <div class="form-group">
-          <label>Label</label>
-          <input type="text" id="goal-label">
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
-          <div class="form-group" style="margin-bottom:0">
-            <label>Track</label>
-            <select id="goal-metric" onchange="updateGoalUnit()">
-              <option value="time_seconds">Time</option>
-              <option value="chars_read">Characters</option>
-              <option value="time_chars">Time (track chars)</option>
-              <option value="notes_added">Anki notes added</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label id="goal-target-label">Target (hours/day)</label>
-            <input type="number" id="goal-target" min="0.1" step="0.5">
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label>Deadline</label>
-            <input type="text" id="goal-deadline">
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:12px">
-          <div class="form-group" style="margin-bottom:0">
-            <label>Pace</label>
-            <select id="goal-chunk" onchange="updateGoalUnit()">
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-              <option value="none">None — set total directly</option>
-            </select>
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label>Activity filter (optional)</label>
-            <select id="goal-activity"><option value="">All activities</option></select>
-          </div>
-          <div class="form-group" style="margin-bottom:0">
-            <label>Start date (optional)</label>
-            <input type="text" id="goal-start" placeholder="today">
-          </div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:12px">
-          <div class="form-group" style="margin-bottom:0">
-            <label title="Anything past this many days ahead of the plan is added to the target when the day closes, so the goal grows instead of letting you coast. Blank turns it off.">Auto-raise past (days ahead)</label>
-            <input type="number" id="goal-raise-cap" min="0" step="0.5" placeholder="off">
-          </div>
-        </div>
-        <div class="feedback" id="goal-feedback"></div>
-        <button class="btn btn-primary" id="goal-add-btn" style="margin-top:14px" onclick="doAddGoal()">Add goal</button>
-      </div>
 
       <div id="goal-active-view">
         <div class="goal-list" id="goal-list">
@@ -599,6 +553,7 @@
               <button class="seg-btn active" data-metric="time"  onclick="setDetailMetric('series','time')">Time</button>
               <button class="seg-btn"        data-metric="chars" onclick="setDetailMetric('series','chars')">Chars</button>
               <button class="seg-btn"        data-metric="speed" onclick="setDetailMetric('series','speed')">Speed</button>
+              <button class="seg-btn"        data-metric="percent" style="display:none" onclick="setDetailMetric('series','percent')" title="Each day's characters as a share of the series progress bar">Percent</button>
             </div>
           </div>
         </div>
@@ -668,6 +623,7 @@
               <button class="seg-btn active" data-metric="time"  onclick="setDetailMetric('detail','time')">Time</button>
               <button class="seg-btn"        data-metric="chars" onclick="setDetailMetric('detail','chars')">Chars</button>
               <button class="seg-btn"        data-metric="speed" onclick="setDetailMetric('detail','speed')">Speed</button>
+              <button class="seg-btn"        data-metric="percent" style="display:none" onclick="setDetailMetric('detail','percent')" title="Each day's characters as a share of the progress bar">Percent</button>
             </div>
           </div>
         </div>
@@ -714,6 +670,7 @@
               <button class="seg-btn active" data-metric="time"  onclick="setDetailMetric('milestone','time')">Time</button>
               <button class="seg-btn"        data-metric="chars" onclick="setDetailMetric('milestone','chars')">Chars</button>
               <button class="seg-btn"        data-metric="speed" onclick="setDetailMetric('milestone','speed')">Speed</button>
+              <button class="seg-btn"        data-metric="percent" style="display:none" onclick="setDetailMetric('milestone','percent')" title="Each day's characters as a share of the title's progress bar">Percent</button>
             </div>
           </div>
         </div>
@@ -1304,6 +1261,81 @@
   </div>
 </div>
 
+<!-- ── Goal dialog (new and edit) ───────────────────────────────────────── -->
+<!-- One dialog for both. The kind comes first and decides which number the
+     amount box holds; switching kind converts that number so it stays the same
+     goal (setGoalKind in ui.js). -->
+<div id="goal-overlay" style="display:none" onkeydown="onGoalDialogKey(event)">
+  <div id="goal-dialog" class="card" role="dialog" aria-labelledby="goal-dlg-title">
+    <div class="goal-dlg-head">
+      <h2 id="goal-dlg-title">New goal</h2>
+      <button class="goal-dlg-x" onclick="closeGoalDialog()" title="Cancel" aria-label="Cancel">✕</button>
+    </div>
+    <div class="goal-kinds" id="goal-kinds">
+      <button class="goal-kind" data-kind="pace" onclick="setGoalKind('pace')">
+        <span class="goal-kind-name">Steady pace</span>
+        <span class="goal-kind-sub"></span>
+      </button>
+      <button class="goal-kind" data-kind="total" onclick="setGoalKind('total')">
+        <span class="goal-kind-name">Total by a date</span>
+        <span class="goal-kind-sub"></span>
+      </button>
+      <button class="goal-kind" data-kind="milestone" onclick="setGoalKind('milestone')">
+        <span class="goal-kind-name">Lifetime milestone</span>
+        <span class="goal-kind-sub"></span>
+      </button>
+    </div>
+    <div class="goal-dlg-grid">
+      <div class="form-group">
+        <label for="goal-metric">Count</label>
+        <select id="goal-metric" onchange="onGoalMetricChange()">
+          <option value="time_seconds">Hours</option>
+          <option value="chars_read">Characters</option>
+          <option value="notes_added">Anki notes</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="goal-amount" id="goal-amount-label">Hours</label>
+        <div class="goal-amount-row">
+          <input type="number" id="goal-amount" min="0" step="any" oninput="refreshGoalSummary()">
+          <select id="goal-period" onchange="setGoalPeriod(this.value)" aria-label="Per">
+            <option value="daily">per day</option>
+            <option value="weekly">per week</option>
+            <option value="monthly">per month</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="goal-deadline">By</label>
+        <input type="text" id="goal-deadline" placeholder="deadline" onchange="onGoalDatesChange()">
+      </div>
+      <div class="form-group">
+        <label for="goal-activity">Activity</label>
+        <select id="goal-activity" onchange="refreshGoalBasis()"><option value="">All activities</option></select>
+      </div>
+      <div class="form-group">
+        <label for="goal-label">Name</label>
+        <input type="text" id="goal-label" oninput="refreshGoalSummary()">
+      </div>
+      <div class="form-group">
+        <label for="goal-start">From</label>
+        <input type="text" id="goal-start" placeholder="today" onchange="onGoalDatesChange()">
+      </div>
+    </div>
+    <div class="goal-dlg-summary" id="goal-summary"></div>
+    <div class="goal-dlg-opts">
+      <label id="goal-track-chars-wrap"><input type="checkbox" id="goal-track-chars"> Also show characters</label>
+      <label title="Anything past this many days ahead of the plan is added to the target when the day closes, so the goal grows instead of letting you coast. Blank turns it off.">
+        Auto-raise past <input type="number" id="goal-raise-cap" min="0" step="0.5" placeholder="off"> days ahead</label>
+    </div>
+    <div class="feedback" id="goal-feedback"></div>
+    <div class="goal-dlg-foot">
+      <button class="btn btn-outline btn-sm" onclick="closeGoalDialog()">Cancel</button>
+      <button class="btn btn-primary btn-sm" id="goal-save-btn" onclick="saveGoalDialog()">Add goal</button>
+    </div>
+  </div>
+</div>
+
 <!-- ── GSM entry adjust modal (correct time / rollover) ─────────────────── -->
 <!-- The "subtract" ids are historical: the minutes field is now signed, so the
      same control both removes dead time and adds time GSM under-counted. -->
@@ -1529,6 +1561,28 @@
       <button class="btn btn-primary btn-sm" id="epub-chapters-ok" onclick="submitEpubChapters()">Create</button>
     </div>
   </div>
+</div>
+
+<!-- ── Wrapped: a year or month in review ─────────────────────────────────
+     Story-style slides over the whole window. Built by renderWrapped() in ui.js
+     from Api.get_wrapped; every figure is a slice of the Stats page's own
+     per-day maps, so it agrees with the Stats page over the same window. -->
+<div id="wrapped-overlay" hidden>
+  <div class="wr-top">
+    <div class="wr-progress" id="wr-progress"></div>
+    <div class="wr-bar">
+      <div class="seg" id="wr-kind-seg">
+        <button class="seg-btn active" data-kind="year"  onclick="setWrappedKind('year')">Year</button>
+        <button class="seg-btn"        data-kind="month" onclick="setWrappedKind('month')">Month</button>
+      </div>
+      <select id="wr-period" onchange="loadWrapped(this.value)"></select>
+      <span class="wr-hint muted">← → to move · Esc to close</span>
+      <button class="wr-close" onclick="closeWrapped()" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+  </div>
+  <div class="wr-stage" id="wr-stage" onclick="onWrappedStageClick(event)"></div>
+  <button class="wr-nav wr-nav-prev" onclick="stepWrapped(-1)" aria-label="Previous">‹</button>
+  <button class="wr-nav wr-nav-next" onclick="stepWrapped(1)"  aria-label="Next">›</button>
 </div>
 
 <script src="ui.js"></script>

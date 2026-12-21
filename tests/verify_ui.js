@@ -114,7 +114,13 @@ const PROBE = `
   hexMix, contrastRatio, textCustomPair,
   get appSettings() { return appSettings; }, set appSettings(v) { appSettings = v; },
   goalHasPeriodLine, goalDailyShare, fmtGoalMetric, todayGoalRows, goalBankedChip, fmtGoalDays,
+  goalDaysBetween, goalPacePeriods, goalWindowTotal, goalAmountFromTotal, goalStoredToInput,
+  goalFormSummary, goalAutoName, goalFormFromGoal,
   mediaGridItems, seriesCardFacts,
+  mediaProgressDenom, fmtSharePct, renderDetailMetricChart, seriesPctWeights,
+  get detailChartCfg() { return detailChartCfg; },
+  get detailMetric() { return detailMetric; }, set detailMetric(v) { detailMetric = v; },
+  set detailCumulative(v) { detailCumulative = v; },
   sortByManualOrder, orderAfterMove, orderAfterMerge, mediaDropTargetAt,
 };`;
 
@@ -682,6 +688,103 @@ check('a 366-day goal spans a leap year without drift',
       P.goalBurnupSeries({ metric: 'chars_read', target: 1, start_date: '2028-01-01',
                            deadline: '2028-12-31' }, [], []).labels.length, 366);
 
+console.log('\n--- milestone goals: burn-up is the goal window ---');
+// A milestone only sets the target, so its chart is its window like any goal's:
+// the same 10-day goal arriving as a milestone (100k left of a 500k lifetime,
+// 400k before the start) draws exactly what the plain goal draws.
+const msGoal = { ...burnGoal, milestone: 500000, milestone_baseline: 400000, base_target: 100000 };
+const MS = P.goalBurnupSeries(msGoal, burnDates, burnCum);
+check('milestone actual is the window, not the lifetime', MS.actual[3], 20000);
+check('milestone pace ends at what was left to go', MS.pace[MS.labels.indexOf('2026-03-10')], 100000);
+check('milestone target line is the window target', MS.scope.every(v => v === 100000), true);
+check('milestone chart is the plain goal\'s chart', JSON.stringify(MS), JSON.stringify(BU));
+
+console.log('\n--- goal dialog: one window total under every kind ---');
+// 2026-12-10 → 2027-12-31 is 387 days with both ends counted (db.py's total_days).
+check('goal days count both ends', P.goalDaysBetween('2026-12-10', '2027-12-31'), 387);
+check('a one-day goal is one day', P.goalDaysBetween('2026-12-10', '2026-12-10'), 1);
+check('a deadline before the start is no goal', P.goalDaysBetween('2026-12-10', '2026-12-01'), null);
+check('no deadline is no goal', P.goalDaysBetween('2026-12-10', ''), null);
+// The multiplier the form always used: weeks and months round up.
+check('a pace in days spans every day', P.goalPacePeriods('daily', 387), 387);
+check('a pace in weeks rounds weeks up', P.goalPacePeriods('weekly', 387), 56);
+check('a pace in months rounds months up', P.goalPacePeriods('monthly', 387), 13);
+
+const H = 3600, D = 387, BASE = 1200 * H;
+const T = P.goalWindowTotal('pace', 'daily', 2 * H, D, null);
+check('2h a day for 387 days is 774h', T, 774 * H);
+check('as a total it is the same 774h', P.goalAmountFromTotal('total', 'daily', T, D, BASE), 774 * H);
+check('as a milestone it ends 774h above the baseline',
+      P.goalAmountFromTotal('milestone', 'daily', T, D, BASE), 1974 * H);
+check('and the milestone converts back to the same window total',
+      P.goalWindowTotal('milestone', 'daily', 1974 * H, D, BASE), T);
+check('per week it is 774h over 56 weeks',
+      P.goalAmountFromTotal('pace', 'weekly', T, D, null), 774 * H / 56);
+check('round trip through weeks is exact',
+      P.goalWindowTotal('pace', 'weekly', P.goalAmountFromTotal('pace', 'weekly', T, D, null), D, null), T);
+check('a pace needs a deadline to have a total', P.goalWindowTotal('pace', 'daily', 2 * H, null, null), null);
+check('a milestone needs its baseline to have a total', P.goalWindowTotal('milestone', 'daily', 1974 * H, D, null), null);
+check('a milestone already behind you converts to nothing',
+      P.goalAmountFromTotal('total', 'daily', P.goalWindowTotal('milestone', 'daily', 1000 * H, D, BASE), D, BASE), null);
+check('an empty box converts to nothing', P.goalWindowTotal('total', 'daily', null, D, BASE), null);
+
+check('hours show to two places', P.goalStoredToInput('time_seconds', 774 * H / 56), '13.82');
+check('characters show whole', P.goalStoredToInput('chars_read', 1234.6), '1235');
+check('an empty amount shows empty', P.goalStoredToInput('time_seconds', null), '');
+
+console.log('\n--- goal dialog: opening an existing goal ---');
+// A 1h/day goal over 14 days was stored as 14h; it opens as 1 per day again.
+const paceG = { chunk_period: 'daily', start_date: '2026-11-01', deadline: '2026-11-14',
+                base_target: 14 * H, milestone: null };
+const paceF = P.goalFormFromGoal(paceG);
+check('a pace goal opens as a pace', paceF.kind, 'pace');
+check('at the per-day amount it was entered as', paceF.amount, 1 * H);
+check('and remembers the stored total exactly', paceF.stored, 14 * H);
+const wkF = P.goalFormFromGoal({ ...paceG, chunk_period: 'weekly' });
+check('a weekly pace opens per week (2 weeks)', [wkF.kind, wkF.period, wkF.amount].join(','), `pace,weekly,${7 * H}`);
+check("a 'none' goal opens as a total", P.goalFormFromGoal({ ...paceG, chunk_period: 'none' }).kind, 'total');
+const msF = P.goalFormFromGoal({ ...paceG, chunk_period: 'milestone', base_target: 800 * H, milestone: 2000 * H });
+check('a milestone opens at its lifetime number, not the window', [msF.kind, msF.amount].join(','), `milestone,${2000 * H}`);
+check('an auto-raised goal opens at its own number',
+      P.goalFormFromGoal({ ...paceG, chunk_period: 'none', target: 20 * H }).amount, 14 * H);
+
+console.log('\n--- goal dialog: summary line ---');
+const sm = (o, b) => P.goalFormSummary({ kind: 'pace', period: 'daily', metric: 'time_seconds',
+  amount: 2 * H, start: '2026-12-10', deadline: '2027-12-31', ...o }, b);
+check('a pace shows its total and daily share', sm({}, null).html,
+      '<b>774h</b> in total · <b>2h</b>/day over 387 days');
+check('a weekly pace shows the daily share of its total',
+      sm({ period: 'weekly', amount: 14 * H }, null).html, '<b>784h</b> in total · <b>2h 1m</b>/day over 387 days');
+check('a total shows the same line', sm({ kind: 'total', amount: 774 * H }, null).html,
+      '<b>774h</b> in total · <b>2h</b>/day over 387 days');
+// basis is db_goal_milestone_basis: 1,200h before the start, 1,203h with today.
+const basis = { baseline: 1200 * H, lifetime: 1203 * H };
+check('a milestone shows where you are, what is left, and the split',
+      sm({ kind: 'milestone', amount: 2000 * H }, basis).html,
+      "You're at <b>1203h</b> · <b>797h</b> to go · <b>2h 4m</b>/day over 387 days");
+const past = sm({ kind: 'milestone', amount: 1000 * H }, basis);
+check('a milestone behind you warns', past.past, true);
+check('and says so', past.html, "You're at <b>1203h</b> — already past that milestone");
+check('a milestone waits for its basis', sm({ kind: 'milestone', amount: 2000 * H }, null).html, '');
+check('no deadline asks for one', sm({ deadline: '' }, null).html, 'Pick a deadline to see how it splits');
+check('nothing typed asks for both', sm({ deadline: '', amount: null }, null).html, 'Enter an amount and a deadline');
+check('no amount asks for one', sm({ amount: null }, null).html, 'Enter an amount');
+check('chars format as chars',
+      sm({ metric: 'chars_read', kind: 'milestone', amount: 2e7, deadline: '2026-12-19' },
+         { baseline: 9e6, lifetime: 9.5e6 }).html,
+      "You're at <b>9.50 mil</b> · <b>10.50 mil</b> to go · <b>1.10 mil</b>/day over 10 days");
+
+console.log('\n--- goal dialog: names itself when left blank ---');
+const nm = o => P.goalAutoName({ kind: 'pace', period: 'daily', metric: 'time_seconds',
+  amount: 2 * H, deadline: '2027-12-31', activity: null, ...o });
+check('a pace is named by its rate', nm({}).startsWith('2h/day until '), true);
+check('a weekly pace says week', nm({ period: 'weekly', amount: 14 * H }).startsWith('14h/week until '), true);
+check('a total is named by its total', nm({ kind: 'total', amount: 774 * H }).startsWith('774h by '), true);
+check('a milestone says lifetime', nm({ kind: 'milestone', amount: 2000 * H }).startsWith('2000h lifetime by '), true);
+check('an activity leads the name', nm({ activity: 'Reading' }).startsWith('Reading · 2h/day'), true);
+check('chars say chars', nm({ metric: 'chars_read', amount: 20000 }).startsWith('20.0k chars/day'), true);
+check('no amount, no name', nm({ amount: null }), '');
+
 console.log('\n--- goal days-banked chip ---');
 // banked_days / banked_amount come from db.py; the chip only words them.
 const tg = { metric: 'time_seconds' };
@@ -951,6 +1054,123 @@ check('over the dragged card is no target',  drop(50, 50, 't:A'), null);
 check('right beside itself is no target',    drop(335, 50, 't:D'), null);
 check('between rows: the nearest card',      drop(30, 155, 't:D'), 'insert:t:A:before');
 check('past the last card: after it',        drop(300, 200, 't:A'), 'insert:t:D:after');
+
+// --- the detail chart's Percent view measures days against the bar ----------
+// Percent = a day's chars over the completion bar's length, and only a title
+// with a bar gets the button. The denominator has to be the bar's own: a
+// user-entered length beats GSM's, and Completed pins it to the chars read.
+console.log('\n--- detail chart Percent view ---');
+check('a user length wins over GSM\'s',
+  P.mediaProgressDenom({ user_char_count: 100000, game_char_count: 80000, total_chars: 30000 }), 100000);
+check('GSM\'s length when there is no user one',
+  P.mediaProgressDenom({ user_char_count: 0, game_char_count: 80000, total_chars: 30000 }), 80000);
+check('Completed measures against the chars read',
+  P.mediaProgressDenom({ user_char_count: 100000, total_chars: 90000, completed: true }), 90000);
+check('a Completed title with no length still has a bar',
+  P.mediaProgressDenom({ total_chars: 42000, completed: true }), 42000);
+check('no length, not Completed: no bar',
+  P.mediaProgressDenom({ user_char_count: 0, game_char_count: null, total_chars: 5000 }), 0);
+check('no payload: no bar', P.mediaProgressDenom(null), 0);
+check('a sliver never reads as zero', P.fmtSharePct(0.03), '<0.1');
+check('otherwise 1-decimal',          P.fmtSharePct(2.345), '2.3');
+check('an empty day is a plain zero', P.fmtSharePct(0), '0.0');
+
+let pctChart = null;
+const pctBtns = ['time', 'chars', 'speed', 'percent']
+  .map(m => ({ dataset: { metric: m }, style: {}, disabled: false, classList: { toggle: noop } }));
+const pctCanvas = { dataset: {}, setAttribute: noop, getContext: () => ({}) };
+sandbox.document.getElementById = id =>
+  id === 'pct-canvas' ? pctCanvas
+  : id === 'pct-seg' ? { querySelectorAll: () => pctBtns } : null;
+sandbox.Chart = function (ctx, cfg) { pctChart = cfg; return { destroy: noop }; };
+sandbox.Chart.defaults = { color: '', borderColor: '', font: {} };
+P.charts = {};
+const pctBtn = pctBtns[3];
+const renderPct = (progressLen, metric, cum = false) => {
+  P.detailChartCfg.pct = {
+    key: 'pct', canvasId: 'pct-canvas', segId: 'pct-seg', progressLen,
+    daily: [{ date: '2026-12-01', chars: 5000, seconds: 3600 },
+            { date: '2026-12-02', chars: 0,    seconds: 1800 },
+            { date: '2026-12-03', chars: 15000, seconds: 3600 }],
+  };
+  P.detailMetric = metric; P.detailCumulative = cum;
+  pctChart = null;
+  P.renderDetailMetricChart('pct');
+  return pctChart;
+};
+
+let pc = renderPct(100000, 'percent');
+check('each day is its chars over the bar\'s length',
+  pc && pc.data.datasets[0].data.join(' '), '5 0 15');
+check('the Percent button shows for a title with a bar', pctBtn.style.display, '');
+check('and is the active view',                         P.detailMetric, 'percent');
+check('the axis reads in percent',
+  pc.options.scales.y.ticks.callback(15, 0, [{ value: 0 }, { value: 7.5 }, { value: 15 }]), '15.0%');
+check('the tooltip too', pc.options.plugins.tooltip.callbacks.label({ raw: 15, dataset: {} }), '15.0%');
+
+pc = renderPct(100000, 'percent', true);
+check('cumulative Percent is the bar filling up',
+  pc && pc.data.datasets[0].data.join(' '), '5 5 20');
+
+pc = renderPct(0, 'percent');
+check('no bar: the Percent button hides',     pctBtn.style.display, 'none');
+check('and the view falls back to Time',      P.detailMetric, 'time');
+check('so the chart plots minutes again',     pc && pc.data.datasets[0].data.join(' '), '60 30 60');
+
+// --- the series Percent view fills the series bar ----------------------------
+// No single length: each book weighs in at its share of the series length (L =
+// summed lengths of books that have one), counted against its own bar's
+// denominator. The cumulative has to land where renderSeriesProgress's bar sits:
+// here (30k + 50k) / 150k = 53.3% — B is Completed, so it fills its whole 50k
+// slice even though 60k chars were read of it.
+console.log('\n--- series Percent view ---');
+const serDetails = {
+  A: { title: 'A', user_char_count: 100000, total_chars: 30000 },
+  B: { title: 'B', game_char_count: 50000, total_chars: 60000, completed: true },
+  C: { title: 'C', total_chars: 20000 },                 // no length: not on the bar
+};
+const serW = P.seriesPctWeights([{ title: 'A' }, { title: 'B' }, { title: 'C' }], serDetails);
+check('a book with no length gets no weight', 'C' in serW, false);
+check('an in-progress book counts against the series length',
+  (30000 * serW.A).toFixed(3), '20.000');
+check('a Completed book fills exactly its slice',
+  (60000 * serW.B).toFixed(3), '33.333');
+check('a series with no lengths has no weights',
+  Object.keys(P.seriesPctWeights([{ title: 'C' }], serDetails)).length, 0);
+
+const renderSer = (metric, cum = false, splitOn = false) => {
+  P.detailChartCfg.ser = {
+    key: 'ser', canvasId: 'pct-canvas', segId: 'pct-seg', pctWeights: serW,
+    daily: [{ date: '2026-12-01', chars: 30000, seconds: 7200 },
+            { date: '2026-12-02', chars: 80000, seconds: 14400 }],
+    splitSource: [{ A: { chars: 30000, secs: 7200 } },
+                  { B: { chars: 60000, secs: 10800 }, C: { chars: 20000, secs: 3600 } }],
+    splitOn, stackName: 'book',
+    splitMembers: () => ['A', 'B', 'C'].map(k => ({ key: k, color: '#000', label: k })),
+  };
+  P.detailMetric = metric; P.detailCumulative = cum;
+  pctChart = null;
+  P.renderDetailMetricChart('ser');
+  return pctChart;
+};
+const fx = a => a.map(v => v.toFixed(3)).join(' ');
+pc = renderSer('percent');
+check('a day sums its books at their own weights (C adds nothing)',
+  pc && fx(pc.data.datasets[0].data), '20.000 33.333');
+check('the series Percent button shows', pctBtn.style.display, '');
+pc = renderSer('percent', true);
+check('cumulative lands where the series bar sits',
+  pc && fx(pc.data.datasets[0].data), '20.000 53.333');
+pc = renderSer('percent', false, true);
+check('split by book stacks only the books on the bar',
+  pc && pc.data.datasets.map(d => d.label).join(' '), 'A B');
+check('each at its own weight',
+  pc && pc.data.datasets.map(d => fx(d.data)).join(' | '), '20.000 0.000 | 0.000 33.333');
+P.detailChartCfg.ser.pctWeights = {};
+P.detailMetric = 'percent'; P.detailCumulative = false;
+P.renderDetailMetricChart('ser');
+check('a series with no lengths hides the button', pctBtn.style.display, 'none');
+check('and falls back to Time', P.detailMetric, 'time');
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

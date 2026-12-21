@@ -987,3 +987,63 @@ so every new day starts at most `cap` days ahead. Rules that hold it together:
   period began) so a mid-period raise shows up at the next boundary instead of
   moving the bar's target mid-week. The ↑/⚠ arrow compares against the base
   plan's amount (`original_chunk`), which raises never change.
+
+## Milestones (`chunk_period='milestone'`) — a lifetime total, split like a goal
+
+"2,000h by the end of 2027." Stored as an ordinary goal row with
+`chunk_period='milestone'` and `target_value` = the lifetime number. It **runs as
+a regular goal** over start → deadline whose target is `milestone − baseline`,
+the baseline being everything the goal's metric counted before its start date
+(`_goal_milestone_split` / `_goal_lifetime_before` in [db.py](src/db.py)). So
+the daily share, period bars, days banked, auto-raise and projection are the
+regular goal's untouched — `tests/test_goal_milestone.py` compares every pacing
+field against the equivalent plain goal.
+
+- **The baseline is derived on every read, never stored** — same reason as
+  auto-raise. A backfill of old history lowers what's left to go instead of
+  leaving a stale snapshot.
+- **It is on the goal's own basis**: `_goal_metric_expr`, the activity filter
+  and the per-day adjustment for dates before the start. That's what makes
+  `baseline + completed` the lifetime total with no seam at the start date — a
+  displacement from the start date onto the day before lands in the baseline,
+  where the per-day series puts it. Don't swap in `get_all_time_totals`.
+- **The milestone only sets the target — the card shows the window.** The
+  payload's `target` / `base_target` / `completed` / `pct` are the window's,
+  and the card and burn-up show them exactly as for any goal: progress from the
+  start date, not a lifetime bar. (An earlier cut drew the lifetime scale; the
+  user wanted the time-setting, not the lifetime view.) `milestone` (the user's
+  number — the edit dialog loads it, not `base_target`) and
+  `milestone_baseline` ride alongside; the card's footer names the milestone.
+- Making one that's already behind you is refused — on add, and on an edit that
+  turns a goal into a milestone or moves one (`_check_milestone_ahead` in
+  [db.py](src/db.py), against `db_goal_milestone_basis`'s
+  lifetime-through-logical-today). Renaming a milestone you've since passed
+  isn't. The goal dialog's summary line reads the same basis.
+- "Milestone" here is unrelated to per-title media milestones (the
+  `milestones` table, `_attach_daily_milestone_split`).
+
+## The goal dialog — kind first, one window total underneath
+
+New and edit share one dialog (`openGoalDialog` in [ui.js](src/ui.js)). It asks
+the goal's **kind** first — Steady pace (`chunk_period` daily / weekly /
+monthly), Total by a date (`'none'`) or Lifetime milestone (`'milestone'`) —
+and `db_update_goal` accepts `metric` and `chunk_period`, so an existing goal
+can become any other kind or count something else.
+
+- **Every kind is one window total T underneath** — what has to be read from
+  start to deadline. A pace is `amount × goalPacePeriods` (the multiplier the
+  form always used: weeks and months round up), a total is itself, a milestone
+  is `amount − baseline`. Switching kind or a pace's period converts the amount
+  box through T (`goalWindowTotal` / `goalAmountFromTotal`), so it stays the
+  same goal. A metric change clears the box instead — hours don't convert.
+- **A goal opens the way it was entered** (`goalFormFromGoal`): a pace at its
+  per-period amount, a milestone at its lifetime number, always from
+  `base_target`/`milestone`, never the auto-raised `target`.
+- **The box's rounding never reaches the store.** The dialog remembers the
+  exact figure behind the text it wrote into the box, and a pace total that
+  comes back within rounding of the stored one saves the stored one — so
+  opening a goal and saving it untouched can't nudge its target.
+- Changing the dates keeps what was typed: a pace keeps its rate (its total
+  moves), a total its total, a milestone its lifetime number.
+- Blank name → `goalAutoName`. The summary line (`goalFormSummary`) shows T's
+  daily share for every kind — the card's plan amount.
