@@ -96,15 +96,13 @@ const PROBE = `
 ;globalThis.__probe = {
   get CT()             { return CT; },
   get HEATMAP_COLORS() { return HEATMAP_COLORS; },
-  get PORTAL_PALETTE() { return PORTAL_PALETTE; },
-  set portalColorMap(v) { portalColorMap = v; },
-  set portalSelected(v) { portalSelected = v; },
+  get CAT_PALETTE() { return CAT_PALETTE; },
   get HEATMAP_CAP_HOURS() { return HEATMAP_CAP_HOURS; },
   get charts()   { return charts; },
   set charts(v)  { charts = v; },
   reserveLegendRoom, positionDailyBrush,
   get BRUSH_FOLLOW() { return BRUSH_FOLLOW; },
-  ctAlpha, paletteIndex, portalColorFor, setChartEmpty, heatmapColor,
+  ctAlpha, paletteIndex, setChartEmpty, heatmapColor,
   detailSeries, twRolling, splitBarDatasets, bucketHasMember, splitTooltip, speedSegmentColors,
   memberLegendLabels,
   bucketDaily, statsMetricAvail, statsCumSeries, sparkHTML, goalBurnupSeries, dateFromISO,
@@ -117,6 +115,7 @@ const PROBE = `
   goalDaysBetween, goalPacePeriods, goalWindowTotal, goalAmountFromTotal, goalStoredToInput,
   goalFormSummary, goalAutoName, goalFormFromGoal,
   mediaGridItems, seriesCardFacts,
+  mediaListRows, sortMediaList, speedGain, gainScale,
   mediaProgressDenom, fmtSharePct, renderDetailMetricChart, seriesPctWeights,
   get detailChartCfg() { return detailChartCfg; },
   get detailMetric() { return detailMetric; }, set detailMetric(v) { detailMetric = v; },
@@ -350,41 +349,10 @@ check('the ramp is monotonic in green',
 check('the cap is the documented 3h', P.HEATMAP_CAP_HOURS, 3);
 
 console.log('\n--- #3 stable per-title colors ---');
-const PP = P.PORTAL_PALETTE;
-const pick = (title, alsoSelected = []) => {
-  P.portalColorMap = {};
-  P.portalSelected = new Set([title, ...alsoSelected]);
-  alsoSelected.forEach(t => P.portalColorFor(t));   // they claim first
-  return P.portalColorFor(title);
-};
-const solo = title => {
-  P.portalColorMap = {};
-  P.portalSelected = new Set([title]);
-  return P.portalColorFor(title);
-};
-
+const PP = P.CAT_PALETTE;
 check('paletteIndex is in range', P.paletteIndex('ヴァニタスの手記', PP.length) < PP.length, true);
 check('paletteIndex is deterministic',
       P.paletteIndex('同じ', 10) === P.paletteIndex('同じ', 10), true);
-check("solo title gets its own hash color",
-      solo('Re:Zero'), PP[P.paletteIndex('Re:Zero', PP.length)]);
-check('same title, second run, same color', solo('Re:Zero'), solo('Re:Zero'));
-
-// Order independence only holds for a non-colliding pair, so assert that first.
-const A = 'Steins;Gate', B = 'Clannad';
-const collide = P.paletteIndex(A, PP.length) === P.paletteIndex(B, PP.length);
-check(`test pair ${A}/${B} does not hash-collide`, collide, false);
-check('A same whether picked before or after B', pick(A), pick(A, [B]));
-check('B same whether picked before or after A', pick(B), pick(B, [A]));
-check('A and B are distinguishable', pick(A, [B]) !== pick(B), true);
-
-// Collision must still resolve to distinct colors — that is what the view is for.
-const seen = new Set();
-const many = ['一', '二', '三', '四', '五', '六', '七', '八'];
-P.portalColorMap = {};
-P.portalSelected = new Set(many);
-many.forEach(t => seen.add(P.portalColorFor(t)));
-check('8 simultaneous titles all get distinct colors', seen.size, 8);
 
 console.log('\n--- #5 empty-state helper ---');
 let threw = null;
@@ -1021,6 +989,43 @@ check('a status-less volume on its own draws no line',
   P.seriesCardFacts(gridSeries[0], gridByTitle, [{ title: 'Anime' }]).status, null);
 check('a volume missing from the grid data adds no time',
   P.seriesCardFacts({ members: [{ title: 'A1' }, { title: 'gone' }] }, gridByTitle).secs, 100);
+
+// The list view: the same volumes as flat rows, so they match the chip counts.
+console.log('\n--- media list ---');
+const listNames = (want, sort) =>
+  P.sortMediaList(P.mediaListRows(gridMedia, gridSeries, want, null), sort).map(r => r.title).join(' ');
+check('All: one row per title, series flattened',
+  P.mediaListRows(gridMedia, gridSeries, 'all', null).length, gridMedia.length);
+check('a status shows its volumes, one row each',
+  listNames('completed', { key: 'secs', dir: -1 }), 'A2 A1 Solo');
+const lrow = (m, series = []) => P.mediaListRows([m], series, 'all', null)[0];
+check('a volume names its series', lrow(gridMedia[0], gridSeries).sub.includes('A'), true);
+const named = [{ id: 3, name: 'X', members: [{ title: 'X' }] }];
+check('...but not when the series is just named after it',
+  lrow(vol('X', 'in_progress', 10, { source: 'gsm' }), named).sub, 'Game');
+check('a status other than In progress is spelled out',
+  lrow(vol('X', 'on_hold', 10, { source: 'gsm' })).sub, 'Game · On hold');
+check('speed is the row\'s own chars over its own time',
+  lrow(vol('X', 'in_progress', 1800, { total_chars: 4000 })).speed, 8000);
+check('no chars, no speed', lrow(vol('X', 'in_progress', 1800, { total_chars: 0 })).speed, null);
+check('Completed reads 100% even with no known length', lrow(vol('X', 'completed', 10)).pct, 100);
+check('no known length, no progress', lrow(vol('X', 'on_hold', 10)).pct, null);
+
+const lsort = [['a', 5], ['b', null], ['c', 9]].map(([title, speed]) => ({ title, speed, secs: 1 }));
+const order = dir => P.sortMediaList(lsort, { key: 'speed', dir }).map(r => r.title).join('');
+check('sorts high to low', order(-1), 'cab');
+check('low to high still leaves the blank last', order(1), 'acb');
+
+// 20 days of 2,000 chars, an hour a day at first and half an hour from day 11:
+// the first fifth is read at 2,000/h and the latest at 4,000/h.
+const gainDays = n => Array.from({ length: n }, (_, i) => ({ chars: 2000, seconds: i < 10 ? 3600 : 1800 }));
+const g20 = P.speedGain({ days_count: 20, total_chars: 40000, daily: gainDays(20) });
+check('start and latest speed are the first and last fifth of the chars',
+  `${g20.early} ${g20.late} ${g20.pct}`, '2000 4000 100');
+check('under ten reading days there is no change to show',
+  P.speedGain({ days_count: 9, total_chars: 40000, daily: gainDays(9) }), null);
+const gpos = P.gainScale(new Map([['a', { early: 2000, late: 4000 }], ['b', null], ['c', { early: 3000, late: 6000 }]]));
+check('one scale spans every title, slowest to fastest', `${gpos(2000)} ${gpos(4000)} ${gpos(6000)}`, '0 50 100');
 
 // Grid order + drag. A new series used to have no saved slot and sort to the
 // end; it now takes the slot of the card it was dropped on.

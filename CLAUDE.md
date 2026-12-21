@@ -703,8 +703,8 @@ not a substitute — that suppresses time and leaves chars, this does the revers
 
 Display-only, title-keyed, never touches `sessions` — same family as
 `media_completions` and `media_chars_excluded`. No stat figure reads it; the
-only consumers are the media grid (filter chips, card edge line), the detail
-pane's status pill, and the Shelf (In progress only).
+only consumers are the media page (filter chips, card edge line, the list's bar
+colour), the detail pane's status pill, and the Shelf (In progress only).
 
 **Three storages, one status at a time:**
 
@@ -764,9 +764,29 @@ would drift from the per-volume completion the catalog counts. Consequences:
 - **A series card's time is summed from its volumes' grid cards**
   (`seriesCardFacts`), never `get_series_data`'s `total_secs`. That figure is a
   raw `SUM(time_seconds)` with no manual shave, so the card used to show more
-  time than the volumes inside it. The portal chips sum the same way.
+  time than the volumes inside it.
 - Accepted gap: between volumes, a series whose known volumes are all done reads
   Completed until the next volume is dragged in.
+
+# Media list view — the grid's titles as a sortable table
+
+The Grid / List switch on the Media page (`media_view` setting, `renderMediaList`
+in [ui.js](src/ui.js)). It replaced the "stat portal", a page of six comparison
+charts drawn from the same two numbers. Don't bring that page back piecemeal:
+a cross-title figure goes here as a column or on the Stats page.
+
+- **Rows are volumes, never series stacks**, so they add up to the filter chips'
+  counts under every filter. A volume names its series on its second line.
+- **Per-title rail throughout.** Time, chars and progress come from `get_media`
+  (the grid's own figures) and speed is the row's displayed chars over its
+  displayed time. A chars-excluded title keeps its full count, labelled "chars
+  not in totals".
+- **"Speed, start to latest"** compares the first and latest fifth of the title's
+  characters (`speedGain`), blank under 10 reading days or 20k chars. It needs
+  per-day rows, so it loads separately (`db_get_title_dailies`, built on
+  `_compute_title_core` so both overlays apply) when the list first shows. All
+  rows share one scale, taken over every title so filtering never moves a dot.
+- A row with nothing in the sorted column goes last in both directions.
 
 # Anki review time — `source='anki'`, and the two rules it adds
 

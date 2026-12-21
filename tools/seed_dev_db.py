@@ -20,7 +20,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-# 8 titles designed to exercise every stat-portal feature: overlapping and
+# 8 titles designed to exercise the cross-title views: overlapping and
 # disjoint calendar windows, an abandoned title, a tiny title (speed-gain
 # guard), books alongside GSM games, ongoing vs finished.
 # (title, source, game_id, start_days_ago, end_days_ago, active_days_per_week,

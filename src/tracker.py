@@ -391,8 +391,8 @@ class Api:
     def get_title_detail(self, title):
         return db.db_get_title_detail(title)
 
-    def get_compare_data(self, titles):
-        return db.db_get_compare_data(list(titles or []))
+    def get_title_dailies(self, titles):
+        return db.db_get_title_dailies(list(titles or []))
 
     def get_media_order(self):
         return db.db_get_media_card_order()
@@ -1286,6 +1286,8 @@ class Api:
             "gsm_url":          get_setting("gsm_url", imports.GSM_API),
             # 'dark' | 'light' | 'system'; ui.js reads anything else as dark.
             "theme":            get_setting("theme", "dark"),
+            # Media page: 'grid' | 'list'; ui.js reads anything else as grid.
+            "media_view":       get_setting("media_view", "grid"),
             # Text colour: a ui.js preset id or 'custom', and the custom pair
             # "#dark,#light". (text_tint, ui.js's computed copy, is only read
             # at start-up for the start URL.)

@@ -76,12 +76,6 @@ let currentSeriesChart  = null;        // {daily, byBook, books} for the open se
 let _milestoneEditingId = null;        // null = adding, number = editing
 let _milestoneDragId    = null;        // dragged milestone id for reorder
 
-// ── Media stat portal state ────────────────────────────────────────────────
-let portalSelected  = new Set();       // raw title strings currently selected
-let portalDataCache = {};              // title -> compare payload entry
-let portalColorMap  = {};              // title -> hex, stable while the app is open
-const PORTAL_MAX = 8;
-
 const BUILTIN_TYPES = ['Listening','Reading','Speaking','Vocabulary','Other'];
 // Identity palettes — deliberately literal, not theme-bound. These say "this is
 // Reading" or "this is the third title", so they must stay the same color in
@@ -96,10 +90,16 @@ const CAT_PALETTE = [
   '#5BE8C4','#FFD15B','#FF6B6B','#6B6B8A','#38BDF8'
 ];
 const PALETTE = ['#5B8CFF','#4ECBA0','#FF9F5B','#C78BFF','#FF7BAC','#5BE8C4','#FFD15B','#6B6B8A'];
-const PORTAL_PALETTE = CAT_PALETTE;    // stat-portal per-title colors; 8-cap keeps them distinct
-// Band colors for the lifetime stacked area. Same hues as the portal so a title
-// keeps its identity across views, minus the grey — the residual "Other" band is
-// grey, and a real title landing on that shade would read as the leftovers.
+// Stable string -> palette index (djb2). Deterministic across sessions, so a
+// title's color doesn't depend on when the app was opened.
+function paletteIndex(str, n) {
+  let h = 5381;
+  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return h % n;
+}
+// Band colors for the lifetime stacked area. Same hues as the speed box plots so
+// a title keeps its identity across views, minus the grey — the residual "Other"
+// band is grey, and a real title landing on that shade would read as the leftovers.
 const STREAM_PALETTE = CAT_PALETTE.filter(c => c !== '#6B6B8A');
 // Empty day, then the ramp into the accent blue. Read from ui.css's --heat-*
 // by refreshChartTheme(), like the chart colours, so it follows the mode.
@@ -2919,8 +2919,8 @@ function renderDailyCumChart(bucket, isChars) {
 }
 
 // #7 — reading speed over time. The one thing Stats couldn't answer before: you
-// could see speed per title, per series, per milestone and across titles in the
-// portal, but never "am I getting faster overall".
+// could see speed per title, per series, per milestone and across titles, but
+// never "am I getting faster overall".
 //
 // Every point is sum(spdChars) / sum(spdSecs) for its bucket — totals first,
 // then divide. Never a mean of per-day speeds, never sessions.reading_speed.
@@ -3182,13 +3182,13 @@ async function setBlockSize(h) {
 // #10 — stacked area of characters per title per week. Chart.js has no true
 // streamgraph (wiggle baseline) and vendoring a plugin for one chart isn't worth
 // it; a stacked area answers the same question and reads more cleanly anyway.
-// Titles use the same stable hash colors as the stat portal, so a title is the
-// same color here as it is there.
+// Titles use the same stable hash colors as the speed box plots, so a title is
+// the same color here as it is there.
 function renderStreamsChart(s) {
   if (!s.dates.length) { destroyChart('streams'); setChartEmpty('chart-streams', 'No reading yet'); return; }
   const labels = s.dates.map(d => d.slice(2).replace(/-/g, '/'));
   // Bands are stacked adjacently, so two neighbours sharing a color is worse
-  // than a title changing color between views. Start from the stable portal hash
+  // than a title changing color between views. Start from the stable title hash
   // and walk forward only when it would collide with the band below.
   let prev = null;
   const datasets = s.series.map(x => {
@@ -3263,7 +3263,7 @@ function renderSpeedDistChart(rows) {
     return;
   }
   const labels = rows.map(r => r.display_title);
-  const colorOf = r => PORTAL_PALETTE[paletteIndex(r.title, PORTAL_PALETTE.length)];
+  const colorOf = r => CAT_PALETTE[paletteIndex(r.title, CAT_PALETTE.length)];
   // Every qualifying title is shown, so the canvas grows with the list rather
   // than cramming rows into a fixed height.
   const cv = document.getElementById('chart-speed-dist');
@@ -4725,7 +4725,7 @@ async function doFinishGoal(id) {
 }
 
 // ── Media (grid) ────────────────────────────────────────────────────────────
-// The Media page has six mutually-exclusive sub-views. Switching must hide ALL
+// The Media page has mutually-exclusive sub-views. Switching must hide ALL
 // the others — milestone-view was added late and several callers forgot it,
 // leaving its stat/graph page stacked under the next view.
 function showMediaView(name) {
@@ -4734,7 +4734,6 @@ function showMediaView(name) {
     detail:    'media-detail-view',
     series:    'media-series-view',
     milestone: 'media-milestone-view',
-    portal:    'media-portal-view',
     toread:    'media-toread-view',
     shelf:     'media-shelf-view',
   };
@@ -4833,7 +4832,6 @@ function setMediaStatusFilter(k) {
 
 async function loadMedia() {
   destroyChart('detail');
-  destroyPortalCharts();
   currentDetailTitle = null;
   currentSeriesId    = null;
   showMediaView('grid');
@@ -4844,6 +4842,7 @@ async function loadMedia() {
     window.pywebview.api.get_media_order(),
   ]);
   mediaOrderMap = mediaOrderMap || {};
+  mediaGains    = null;            // the list refetches with the fresh media
   const visibleCount = mediaAllData.filter(m => !isGridHidden(m)).length;
   document.getElementById('media-count').textContent = `${visibleCount} titles`;
   renderMediaGrid();
@@ -4884,7 +4883,14 @@ function renderMediaGrid() {
   const filtered = mediaAllData.filter(m => !isGridHidden(m));
   renderMediaStatusSeg(filtered);
 
-  const want    = mediaStatusFilter;
+  const want = mediaStatusFilter;
+  const list = mediaView === 'list';
+  grid.style.display = list ? 'none' : '';
+  document.getElementById('media-list').style.display = list ? '' : 'none';
+  document.querySelectorAll('#media-view-seg .seg-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.view === mediaView));
+  if (list) { renderMediaList(filtered, want); return; }
+
   const byTitle = new Map(filtered.map(m => [m.title, m]));
   const natural = mediaGridItems(filtered, seriesData, want);
 
@@ -4909,6 +4915,166 @@ function renderMediaGrid() {
     el.addEventListener('dragend', endMediaDrag);
     grid.appendChild(el);
   });
+}
+
+// ── Media list view ────────────────────────────────────────────────────────
+// The grid's titles as one sortable table, for reading figures across titles.
+// Rows are volumes, never series stacks, so they add up to the filter chips'
+// counts; a volume names its series on its second line. Same filter as the
+// grid, but its own order: the manual card order belongs to the grid.
+let mediaView     = 'grid';                      // 'grid' | 'list', saved as media_view
+let mediaListSort = { key: 'last', dir: -1 };
+let mediaGains    = null;                        // title -> speedGain(); null = not loaded
+let mediaGainsReq = null;                        // the fetch in flight, if any
+
+async function setMediaView(v) {
+  if (v === mediaView) return;
+  mediaView = v;
+  appSettings = { ...appSettings, media_view: v };
+  renderMediaGrid();
+  await window.pywebview.api.save_settings({ media_view: v });
+}
+
+function setMediaListSort(key) {
+  mediaListSort = mediaListSort.key === key
+    ? { key, dir: -mediaListSort.dir }
+    : { key, dir: key === 'name' ? 1 : -1 };
+  renderMediaGrid();
+}
+
+// First vs latest 20% of the title's chars. Chars, not time: the first fifth of
+// the material vs the last fifth is symmetric in content. Guarded for small
+// samples. Whole-day granularity (bucket includes the boundary day).
+const SPEED_GAIN_MIN_CHARS = 20000;
+function speedGain(d) {
+  if (d.days_count < 10 || d.total_chars < SPEED_GAIN_MIN_CHARS) return null;
+  const target = d.total_chars * 0.2;
+  let c = 0, s = 0, i = 0;
+  for (; i < d.daily.length && c < target; i++) { c += d.daily[i].chars; s += d.daily[i].seconds; }
+  const early = s > 0 ? c / (s / 3600) : null;
+  c = 0; s = 0;
+  for (let j = d.daily.length - 1; j >= i && c < target; j--) { c += d.daily[j].chars; s += d.daily[j].seconds; }
+  const late = s > 0 ? c / (s / 3600) : null;
+  if (early == null || late == null || early <= 0) return null;
+  return { early, late, pct: (late - early) / early * 100 };
+}
+
+// Speed-over-a-title needs every title's daily rows, which get_media doesn't
+// carry, so they load the first time the list shows and that column fills in
+// after the rest. Titles speedGain would turn down on chars aren't asked for:
+// each one costs the backend a walk over its sessions. A reload while a fetch is out (loadMedia nulls mediaGains)
+// just drops the stale answer: mediaAllData is no longer the array it was for.
+async function loadMediaGains() {
+  if (mediaGains || mediaGainsReq === mediaAllData) return;
+  const forData = mediaGainsReq = mediaAllData;
+  const titles  = forData
+    .filter(m => !isGridHidden(m) && m.total_chars >= SPEED_GAIN_MIN_CHARS).map(m => m.title);
+  let rows = null;
+  try { rows = await window.pywebview.api.get_title_dailies(titles); }
+  finally { if (mediaGainsReq === forData) mediaGainsReq = null; }
+  if (!rows || mediaAllData !== forData) return;
+  mediaGains = new Map(rows.map(d => [d.title, speedGain(d)]));
+  if (mediaView === 'list') renderMediaGrid();
+}
+
+// Speed is the row's own chars over its own time, so the three columns agree.
+// Every figure here is per title, so a chars-excluded title keeps its full
+// count (the second line says it isn't in the totals).
+function mediaListRows(media, series, want, gains) {
+  const seriesOf = new Map(series.flatMap(s => s.members.map(x => [x.title, s.name])));
+  return media.filter(m => want === 'all' || mediaStatusOf(m) === want).map(m => {
+    const status = mediaStatusOf(m);
+    const name   = m.display_title || m.title;
+    const secs   = m.total_secs || 0, chars = m.total_chars || 0;
+    const sname  = seriesOf.get(m.title);
+    return {
+      title: m.title, name, image: m.image, status, secs, chars,
+      color: acolor(m.activity_type),
+      sub: [srcLabel(m.source), sname !== name && sname,
+            status && status !== 'in_progress' && MEDIA_STATUS_LABEL[status],
+            m.chars_excluded && 'chars not in totals'].filter(Boolean).join(' · '),
+      pct:   status === 'completed' ? 100 : status ? mediaProgressPct(m) : null,
+      speed: secs > 0 && chars > 0 ? chars / (secs / 3600) : null,
+      gain:  (gains && gains.get(m.title)) || null,
+      last:  m.last_date,
+    };
+  });
+}
+
+// A row with nothing in the sorted column goes last whichever way it points.
+function sortMediaList(rows, { key, dir }) {
+  const val = r => key === 'gain' ? (r.gain ? r.gain.pct : null)
+                 : key === 'chars' ? (r.chars || null) : r[key];
+  return [...rows].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return (x == null) - (y == null) || b.secs - a.secs;
+    const c = typeof x === 'string' ? x.localeCompare(y, key === 'name' ? 'ja' : 'en') : x - y;
+    return c * dir || b.secs - a.secs;
+  });
+}
+
+// Where a speed sits on the gain column's track, 0–100. One scale for every
+// title, filtered out or not, so rows compare and a filter doesn't move dots.
+function gainScale(gains) {
+  const v = [...gains.values()].filter(Boolean).flatMap(g => [g.early, g.late]);
+  const lo = Math.min(...v), hi = Math.max(...v);
+  return x => hi > lo ? (x - lo) / (hi - lo) * 100 : 50;
+}
+
+function gainCellHTML(r, pos) {
+  if (!mediaGains) return '<span class="ml-none">…</span>';
+  if (!r.gain) return `<span class="ml-none">${r.chars > 0 ? 'Not enough yet' : '—'}</span>`;
+  const { early, late, pct } = r.gain, a = pos(early), b = pos(late);
+  const k = v => `${fmtChars(Math.round(v))}/h`;
+  return `<div class="ml-gain" title="${k(early)} at the start, ${k(late)} lately">
+      <span class="ml-track"><i style="left:${Math.min(a, b)}%;width:${Math.abs(b - a)}%"></i><b class="from" style="left:${a}%"></b><b style="left:${b}%"></b></span>
+      <span class="ml-gain-pct">${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(0)}%</span>
+    </div>`;
+}
+
+function mediaListRowHTML(r, i, pos) {
+  const thumb = r.image
+    ? `<img class="ml-thumb" src="${r.image}" alt="" loading="lazy" draggable="false">`
+    : `<span class="ml-thumb" style="background:${r.color}1a;color:${r.color}">${escHtml([...r.name][0] || '?')}</span>`;
+  const progress = r.pct != null
+    ? `<div class="ml-prog"><span class="ml-bar"><i style="width:${r.pct}%;background:${statusFill(r.status, r.color)}"></i></span><span>${fmtPct(r.pct)}%</span></div>`
+    : `<span class="ml-none">${r.status && r.chars > 0 ? 'No length set' : '—'}</span>`;
+  // "Jul 8", with the year once it isn't this one. A session read after
+  // midnight is stored under tomorrow's date until the rollover hour.
+  const last = r.last > today() ? today() : r.last;
+  const when = fmtShortDate(last) + (last.slice(0, 4) !== today().slice(0, 4) ? `, ${last.slice(0, 4)}` : '');
+  return `<tr data-i="${i}">
+      <td><div class="ml-name">${thumb}<div><button class="ml-title">${escHtml(r.name)}</button><div class="ml-sub">${escHtml(r.sub)}</div></div></div></td>
+      <td>${progress}</td>
+      <td class="ml-num">${fmtTime(r.secs)}</td>
+      <td class="ml-num">${r.chars > 0 ? fmtChars(r.chars) : '—'}</td>
+      <td class="ml-num">${r.speed ? `${fmtChars(Math.round(r.speed))}/h` : '—'}</td>
+      <td>${gainCellHTML(r, pos)}</td>
+      <td class="ml-num ml-last">${when}</td>
+    </tr>`;
+}
+
+function renderMediaList(media, want) {
+  const rows  = sortMediaList(mediaListRows(media, seriesData, want, mediaGains), mediaListSort);
+  const body  = document.getElementById('media-list-body');
+  const empty = document.getElementById('media-list-empty');
+  document.getElementById('media-list-table').style.display = rows.length ? '' : 'none';
+  empty.style.display = rows.length ? 'none' : '';
+  empty.textContent   = want === 'all' ? 'No media found.' : `Nothing ${MEDIA_STATUS_LABEL[want].toLowerCase()}.`;
+  document.querySelectorAll('#media-list-table .cat-sort').forEach(btn => {
+    const on = btn.dataset.sort === mediaListSort.key;
+    btn.classList.toggle('active', on);
+    btn.querySelector('.cat-arrow').textContent = on ? (mediaListSort.dir > 0 ? '▲' : '▼') : '';
+    btn.parentElement.setAttribute('aria-sort', on ? (mediaListSort.dir > 0 ? 'ascending' : 'descending') : 'none');
+  });
+  const pos = gainScale(mediaGains || new Map());
+  body.innerHTML = rows.map((r, i) => mediaListRowHTML(r, i, pos)).join('');
+  // The whole row opens the title; its name is a button for the keyboard.
+  body.onclick = e => {
+    const tr = e.target.closest('tr[data-i]');
+    if (tr) openMediaDetail(rows[+tr.dataset.i].title);
+  };
+  loadMediaGains();
 }
 
 // ── Grid order ─────────────────────────────────────────────────────────────
@@ -5211,12 +5377,13 @@ function makeMediaCard(m) {
 // end used to read as empty or as finished. The .media-card-line rule turns
 // --p into a width that starts just past where the line's top edge comes into
 // view.
+function statusFill(status, color) {
+  return { completed: 'var(--success)', on_hold: 'var(--warn)', dropped: 'var(--dim)' }[status] || color;
+}
 function cardLineHTML(status, pct, color) {
   if (status === 'completed' || (pct == null && status !== 'in_progress')) pct = 100;
   if (pct == null) return '';
-  const fill = {
-    in_progress: color, completed: 'var(--success)', on_hold: 'var(--warn)', dropped: 'var(--dim)',
-  }[status];
+  const fill = statusFill(status, color);
   // The ends are plain widths: the inset leaves a visible speck either side,
   // which done would show as an unfilled sliver and 0 as a filled one.
   const p = Math.min(Math.max(pct, 0), 100) / 100;
@@ -7680,6 +7847,7 @@ function onDataChanged() {
 async function init() {
   appSettings = await window.pywebview.api.get_all_settings();
   applyMode(appSettings.theme, false);
+  mediaView = appSettings.media_view === 'list' ? 'list' : 'grid';
   watchNoticeFlash('status');
   watchNoticeFlash('ttsu-feedback');
   const urlInput = document.getElementById('gsm-url');
@@ -8327,714 +8495,6 @@ async function deleteCurrentMilestone() {
   }
 }
 
-// ── Media stat portal ───────────────────────────────────────────────────────
-// Compares selected titles side by side. All derived series (rolling speed,
-// cumulative totals, normalized curves, speed-gain) are computed here from each
-// title's raw daily chars/seconds — the payload deliberately omits per-day speed
-// so every chars/hour value is chars/(secs/3600), never sessions.reading_speed.
-// Charts only ever render while #media-portal-view is visible (hidden-canvas
-// gotcha), and are destroyed on the way out via destroyPortalCharts().
-const PORTAL_CHART_IDS = ['portal-speed','portal-norm','portal-cum-chars','portal-cum-time','portal-gain','portal-scatter'];
-function destroyPortalCharts() { PORTAL_CHART_IDS.forEach(destroyChart); }
-
-// ── Drag-to-zoom ────────────────────────────────────────────────────────────
-// Drag across a chart to restrict its x-domain; double-click to reset. Works on
-// both axis kinds the portal uses: a category scale yields an index from
-// getValueForPixel (snapped to whole buckets), a linear scale yields the value.
-// Zoom lives on the chart instance, so re-rendering (any toggle) clears it.
-const PORTAL_ZOOMABLE = ['portal-speed','portal-norm','portal-cum-chars','portal-cum-time'];
-
-function portalResetZoom() {
-  PORTAL_ZOOMABLE.forEach(key => {
-    const c = charts[key];
-    if (!c) return;
-    delete c.options.scales.x.min;
-    delete c.options.scales.x.max;
-    c.update();
-  });
-}
-
-function portalAttachZoom(chartKey, canvasId) {
-  const canvas = document.getElementById(canvasId);
-  const chart  = charts[chartKey];
-  if (!canvas || !chart) return;
-  const wrap = canvas.parentElement;
-  let sel = wrap.querySelector('.portal-zoom-sel');
-  if (!sel) { sel = document.createElement('div'); sel.className = 'portal-zoom-sel'; wrap.appendChild(sel); }
-
-  let startX = null;
-  const clamp = px => Math.max(chart.chartArea.left, Math.min(px, chart.chartArea.right));
-  const posX  = e => clamp(e.clientX - canvas.getBoundingClientRect().left);
-
-  canvas.onpointerdown = e => {
-    if (!chart.chartArea) return;
-    startX = posX(e);
-    Object.assign(sel.style, {
-      display: 'block',
-      left:   (canvas.offsetLeft + startX) + 'px',
-      width:  '0px',
-      top:    (canvas.offsetTop + chart.chartArea.top) + 'px',
-      height: (chart.chartArea.bottom - chart.chartArea.top) + 'px',
-    });
-    canvas.setPointerCapture(e.pointerId);
-  };
-  canvas.onpointermove = e => {
-    if (startX == null) return;
-    const x = posX(e);
-    sel.style.left  = (canvas.offsetLeft + Math.min(startX, x)) + 'px';
-    sel.style.width = Math.abs(x - startX) + 'px';
-  };
-  canvas.onpointerup = e => {
-    if (startX == null) return;
-    const a = Math.min(startX, posX(e)), b = Math.max(startX, posX(e));
-    sel.style.display = 'none';
-    startX = null;
-    if (b - a < 8) return;                       // a click, not a drag
-    const scale = chart.scales.x;
-    let v1 = scale.getValueForPixel(a), v2 = scale.getValueForPixel(b);
-    if (v1 == null || v2 == null || !isFinite(v1) || !isFinite(v2)) return;
-    if (scale.type === 'category') {             // snap to whole buckets
-      v1 = Math.floor(v1); v2 = Math.ceil(v2);
-      if (v2 - v1 < 1) return;
-    }
-    chart.options.scales.x.min = v1;
-    chart.options.scales.x.max = v2;
-    chart.update();
-  };
-  canvas.ondblclick = () => {
-    delete chart.options.scales.x.min;
-    delete chart.options.scales.x.max;
-    chart.update();
-  };
-}
-
-async function openStatPortal() {
-  showMediaView('portal');                        // visibility FIRST
-  // Always pull fresh media/series and drop the per-title compare cache so the
-  // portal reflects reading done since it was last opened. It used to reuse
-  // whatever landed in portalDataCache on first open (and only fetched media
-  // when empty), so it appeared frozen in time until the app restarted.
-  [mediaAllData, seriesData] = await Promise.all([
-    window.pywebview.api.get_media(), window.pywebview.api.get_series(),
-  ]);
-  seriesData = seriesData || [];
-  portalDataCache = {};
-  const entries = portalEntries();
-  if (!portalSelected.size) {                      // first open: preselect top 5 by time
-    entries.slice(0, 5).forEach(e => { portalSelected.add(e.key); portalColorFor(e.key); });
-  }
-  renderPortalPicker();
-  await portalFetchAndRender();
-}
-
-function closeStatPortal() { destroyPortalCharts(); closePortalAdd(); showMediaView('grid'); }
-
-// Selectable entries, keyed 's:<id>' (a whole series) or 't:<title>'. A series is
-// one long media item — its member titles collapse into a single entry — unless
-// "Split series" is on. Mirrors renderMediaGrid: manual-only titles hidden,
-// series members never also appear standalone. Sorted by total time desc.
-function portalSplitSeries() {
-  const el = document.getElementById('portal-split-toggle');
-  return !!(el && el.checked);
-}
-
-function portalEntries() {
-  const titles = mediaAllData.filter(m => !isGridHidden(m));
-  const out = [];
-  if (portalSplitSeries()) {
-    titles.forEach(m => out.push({
-      key: 't:' + m.title, isSeries: false, titles: [m.title],
-      display_title: m.display_title, total_secs: m.total_secs,
-    }));
-  } else {
-    // A series' time is summed from its members' get_media totals, NOT from
-    // get_series_data's raw SUM(time_seconds) — only the former carries the
-    // manual time overlay, so this keeps series chips consistent with title chips.
-    const secsByTitle = new Map(mediaAllData.map(m => [m.title, m.total_secs || 0]));
-    const inSeries = new Set(seriesData.flatMap(s => s.members.map(m => m.title)));
-    seriesData.forEach(s => {
-      const members = s.members.map(m => m.title);
-      out.push({
-        key: 's:' + s.id, isSeries: true, titles: members, display_title: s.name,
-        total_secs: members.reduce((acc, t) => acc + (secsByTitle.get(t) || 0), 0),
-      });
-    });
-    titles.filter(m => !inSeries.has(m.title)).forEach(m => out.push({
-      key: 't:' + m.title, isSeries: false, titles: [m.title],
-      display_title: m.display_title, total_secs: m.total_secs,
-    }));
-  }
-  return out.sort((a, b) => (b.total_secs || 0) - (a.total_secs || 0));
-}
-
-function portalEntryMap() { return new Map(portalEntries().map(e => [e.key, e])); }
-
-// Stable string -> palette index (djb2). Deterministic across sessions, so a
-// title's color doesn't depend on when the app was opened.
-function paletteIndex(str, n) {
-  let h = 5381;
-  for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
-  return h % n;
-}
-
-// A title's color is derived from its own name, so it's the same every time it's
-// selected and doesn't shift with selection order. Collisions still have to be
-// broken, though — telling two lines apart is the whole point of this view — so
-// if another selected title already holds the preferred color we walk forward
-// from it. The portal caps at 8 selections against a 10-color palette, so a
-// distinct color is always available.
-function portalColorFor(key) {
-  if (portalColorMap[key]) return portalColorMap[key];
-  const taken = new Set([...portalSelected].filter(k => k !== key).map(k => portalColorMap[k]));
-  const start = paletteIndex(key, PORTAL_PALETTE.length);
-  let color = PORTAL_PALETTE[start];
-  for (let i = 0; i < PORTAL_PALETTE.length; i++) {
-    const c = PORTAL_PALETTE[(start + i) % PORTAL_PALETTE.length];
-    if (!taken.has(c)) { color = c; break; }
-  }
-  portalColorMap[key] = color;
-  return color;
-}
-
-// The picker shows ONLY selected entries as chips plus an "+ Add" button, so its
-// height stays constant no matter how large the library grows. Everything else
-// lives behind the searchable add-panel.
-function renderPortalPicker() {
-  const box = document.getElementById('portal-picker');
-  const byKey = portalEntryMap();
-  const atCap = portalSelected.size >= PORTAL_MAX;
-  box.innerHTML = '';
-  [...portalSelected].forEach(key => {
-    const e = byKey.get(key);
-    if (!e) return;
-    const color = portalColorMap[key] || '#6B6B8A';
-    const chip = document.createElement('div');
-    chip.className = 'portal-chip';
-    chip.style.color = color;
-    chip.innerHTML = `<span class="dot" style="background:${color}"></span>`
-      + `<span>${escHtml(e.display_title)}</span>`
-      + (e.isSeries ? `<span class="chip-badge">SERIES</span>` : '')
-      + `<span style="opacity:.6">${fmtTime(e.total_secs)}</span>`
-      + `<span class="chip-x" title="Remove">✕</span>`;
-    chip.querySelector('.chip-x').onclick = () => onPortalRemove(key);
-    box.appendChild(chip);
-  });
-  const add = document.createElement('button');
-  add.className = 'portal-add-btn';
-  add.textContent = atCap ? `+ Add title (${PORTAL_MAX} max)` : '+ Add title';
-  add.disabled = atCap;
-  add.onclick = e => { e.stopPropagation(); togglePortalAdd(); };
-  box.appendChild(add);
-  document.getElementById('portal-sel-count').textContent =
-    `${portalSelected.size}/${PORTAL_MAX} selected`;
-}
-
-function togglePortalAdd() {
-  const panel = document.getElementById('portal-add-panel');
-  const open = panel.style.display !== 'none';
-  if (open) { closePortalAdd(); return; }
-  panel.style.display = 'block';
-  const search = document.getElementById('portal-search');
-  search.value = '';
-  renderPortalAddList();
-  search.focus();
-  setTimeout(() => document.addEventListener('click', portalAddOutside), 0);
-}
-
-function closePortalAdd() {
-  const panel = document.getElementById('portal-add-panel');
-  if (panel) panel.style.display = 'none';
-  document.removeEventListener('click', portalAddOutside);
-}
-
-function portalAddOutside(e) {
-  if (!e.target.closest('.portal-picker-wrap')) closePortalAdd();
-}
-
-function renderPortalAddList() {
-  const q = (document.getElementById('portal-search').value || '').toLowerCase().trim();
-  const list = document.getElementById('portal-add-list');
-  const rows = portalEntries().filter(e =>
-    !portalSelected.has(e.key) && (!q || e.display_title.toLowerCase().includes(q)));
-  list.innerHTML = '';
-  if (!rows.length) {
-    list.innerHTML = '<div class="portal-add-empty">No matching titles.</div>';
-    return;
-  }
-  rows.forEach(e => {
-    const row = document.createElement('div');
-    row.className = 'portal-add-row';
-    row.innerHTML = `<span>${escHtml(e.display_title)}</span>`
-      + (e.isSeries ? `<span class="chip-badge">SERIES</span>` : '')
-      + `<span class="sub">${fmtTime(e.total_secs)}</span>`;
-    row.onclick = () => onPortalAdd(e.key);
-    list.appendChild(row);
-  });
-}
-
-async function onPortalAdd(key) {
-  if (portalSelected.size >= PORTAL_MAX || portalSelected.has(key)) return;
-  portalSelected.add(key);
-  portalColorFor(key);
-  closePortalAdd();
-  renderPortalPicker();
-  await portalFetchAndRender();
-}
-
-async function onPortalRemove(key) {
-  portalSelected.delete(key);
-  delete portalColorMap[key];                     // free the color for reuse
-  renderPortalPicker();
-  await portalFetchAndRender();
-}
-
-// Toggling split remaps the selection between series keys and member-title keys
-// so the user's picks survive the switch (capped, dedup'd).
-async function onPortalSplit() {
-  const split = portalSplitSeries();
-  const memberOf = new Map();                     // title -> series id
-  seriesData.forEach(s => s.members.forEach(m => memberOf.set(m.title, s.id)));
-  const next = [];
-  [...portalSelected].forEach(key => {
-    if (split && key.startsWith('s:')) {
-      const s = seriesData.find(x => String(x.id) === key.slice(2));
-      if (s) s.members.forEach(m => next.push('t:' + m.title));
-    } else if (!split && key.startsWith('t:')) {
-      const sid = memberOf.get(key.slice(2));
-      next.push(sid != null ? 's:' + sid : key);
-    } else {
-      next.push(key);
-    }
-  });
-  portalSelected = new Set(next.slice(0, PORTAL_MAX));
-  portalColorMap = {};
-  [...portalSelected].forEach(portalColorFor);
-  renderPortalPicker();
-  await portalFetchAndRender();
-}
-
-// Sum member titles into one synthetic entry. Totals are summed and avg_speed is
-// re-derived from them (chars ÷ time) — never averaged from the parts' speeds.
-function portalMergeEntry(key, name, parts) {
-  const map = new Map();
-  parts.forEach(p => p.daily.forEach(x => {
-    const cur = map.get(x.date) || { chars: 0, seconds: 0 };
-    cur.chars += x.chars; cur.seconds += x.seconds;
-    map.set(x.date, cur);
-  }));
-  const daily = [...map.keys()].sort().map(date => ({ date, ...map.get(date) }));
-  const total_chars = parts.reduce((s, p) => s + p.total_chars, 0);
-  const total_secs  = parts.reduce((s, p) => s + p.total_secs, 0);
-  return {
-    key, title: key, display_title: name,
-    source: parts[0].source, activity_type: parts[0].activity_type,
-    total_chars, total_secs,
-    avg_speed: (total_secs > 0 && total_chars > 0) ? total_chars / (total_secs / 3600) : 0,
-    session_count: parts.reduce((s, p) => s + p.session_count, 0),
-    days_count: daily.length,                     // distinct days across the series
-    first_date: daily.length ? daily[0].date : null,
-    last_date:  daily.length ? daily[daily.length - 1].date : null,
-    daily,
-  };
-}
-
-async function portalFetchAndRender() {
-  const byKey = portalEntryMap();
-  const missing = [...portalSelected].filter(k => !(k in portalDataCache) && byKey.has(k));
-  if (missing.length) {
-    const need = [...new Set(missing.flatMap(k => byKey.get(k).titles))];
-    const rows = await window.pywebview.api.get_compare_data(need);
-    const byTitle = new Map(rows.map(r => [r.title, r]));
-    missing.forEach(k => {
-      const e = byKey.get(k);
-      const parts = e.titles.map(t => byTitle.get(t)).filter(Boolean);
-      if (!parts.length) return;
-      portalDataCache[k] = (parts.length === 1 && !e.isSeries)
-        ? Object.assign({}, parts[0], { key: k })
-        : portalMergeEntry(k, e.display_title, parts);
-    });
-  }
-  renderPortal();
-}
-
-// ── Derived-series helpers (all chars/(secs/3600)) ──────────────────────────
-function portalUnionDates(sel) {
-  const set = new Set();
-  sel.forEach(d => d.daily.forEach(x => set.add(x.date)));
-  return [...set].sort();
-}
-
-// Map a title's daily rows onto the shared union axis, filling missing days.
-function portalAlignedRolling(d, dates) {
-  const byDate = new Map(d.daily.map(x => [x.date, x]));
-  const chars = d.daily.map(x => x.chars);
-  const secs  = d.daily.map(x => x.seconds);
-  const roll  = twRolling(chars, secs, 7);         // aligned to d.daily order
-  const rollByDate = new Map(d.daily.map((x, i) => [x.date, roll[i]]));
-  return dates.map(dt => {
-    if (!byDate.has(dt)) return null;
-    return rollByDate.get(dt);
-  });
-}
-
-function portalAlignedRaw(d, dates) {
-  const byDate = new Map(d.daily.map(x => [x.date, x]));
-  return dates.map(dt => {
-    const x = byDate.get(dt);
-    if (!x) return null;
-    return (x.seconds > 0 && x.chars > 0) ? x.chars / (x.seconds / 3600) : null;
-  });
-}
-
-// Cumulative running total on the union axis, carried forward on idle days,
-// null before the title's first read date so each line starts where it began.
-function portalCumulative(d, dates, field) {
-  const byDate = new Map(d.daily.map(x => [x.date, x]));
-  const first = d.daily.length ? d.daily[0].date : null;
-  let run = 0;
-  return dates.map(dt => {
-    if (first == null || dt < first) return null;
-    const x = byDate.get(dt);
-    if (x) run += (field === 'chars' ? x.chars : x.seconds / 3600);
-    return run;
-  });
-}
-
-// {x,y} points: x = cumulative hours into the title (or nth reading day),
-// y = 7d-rolling speed. Unequal per-title spacing → linear axis, not category.
-function portalNormPoints(d, byDay) {
-  const chars = d.daily.map(x => x.chars);
-  const secs  = d.daily.map(x => x.seconds);
-  const roll  = twRolling(chars, secs, 7);
-  let cumHours = 0;
-  const pts = [];
-  d.daily.forEach((x, i) => {
-    cumHours += x.seconds / 3600;
-    if (roll[i] != null) pts.push({ x: byDay ? i + 1 : cumHours, y: roll[i] });
-  });
-  return pts;
-}
-
-// ── "Align to a common start" mode ──────────────────────────────────────────
-// When on, the calendar charts (speed overlay + both cumulative races) re-plot
-// against days-since-each-title's-own-first-read-day, so every line begins at
-// x=0. Real pacing (gaps) is preserved; only the origin shifts.
-function portalIsAligned() {
-  const el = document.getElementById('portal-align-toggle');
-  return !!(el && el.checked);
-}
-
-function portalDayOffset(firstDate, dateStr) {
-  return Math.round((new Date(dateStr) - firstDate) / 86400000);
-}
-
-// Speed as {x: days since start, y: speed} — rolling or raw per the sub-toggle.
-function portalSpeedPoints(d, rolling) {
-  if (!d.daily.length) return [];
-  const first = new Date(d.daily[0].date);
-  const chars = d.daily.map(x => x.chars);
-  const secs  = d.daily.map(x => x.seconds);
-  const roll  = rolling ? twRolling(chars, secs, 7) : null;
-  const pts = [];
-  d.daily.forEach((x, i) => {
-    const y = rolling ? roll[i]
-                      : (x.seconds > 0 && x.chars > 0 ? x.chars / (x.seconds / 3600) : null);
-    if (y != null) pts.push({ x: portalDayOffset(first, x.date), y });
-  });
-  return pts;
-}
-
-// Cumulative total as {x: days since start, y: running total}.
-function portalCumPoints(d, field) {
-  if (!d.daily.length) return [];
-  const first = new Date(d.daily[0].date);
-  let run = 0;
-  return d.daily.map(x => {
-    run += field === 'chars' ? x.chars : x.seconds / 3600;
-    return { x: portalDayOffset(first, x.date), y: run };
-  });
-}
-
-// First vs last 20% of the title's chars. Chars, not time: the first fifth of
-// the material vs the last fifth is symmetric in content. Guarded for small
-// samples. Whole-day granularity (bucket includes the boundary day).
-function portalSpeedGain(d) {
-  if (d.days_count < 10 || d.total_chars < 20000) return null;
-  const target = d.total_chars * 0.2;
-  let c = 0, s = 0, i = 0;
-  for (; i < d.daily.length && c < target; i++) { c += d.daily[i].chars; s += d.daily[i].seconds; }
-  const early = s > 0 ? c / (s / 3600) : null;
-  c = 0; s = 0;
-  for (let j = d.daily.length - 1; j >= i && c < target; j--) { c += d.daily[j].chars; s += d.daily[j].seconds; }
-  const late = s > 0 ? c / (s / 3600) : null;
-  if (early == null || late == null || early <= 0) return null;
-  return { early, late, pct: (late - early) / early * 100 };
-}
-
-// ── Shared chart config ─────────────────────────────────────────────────────
-function portalLineDataset(d, data, extra) {
-  const color = portalColorMap[d.key] || '#6B6B8A';
-  return Object.assign({
-    label: d.display_title,
-    data,
-    borderColor: color,
-    backgroundColor: color,
-    pointBackgroundColor: color,
-    pointBorderColor: CT.card,
-    pointBorderWidth: 1,
-    borderWidth: 2,
-    tension: 0.3,
-    fill: false,
-  }, extra || {});
-}
-
-function portalDateScale(yTickCb) {
-  return {
-    x: { grid: { color: CT.grid }, ticks: { color: CT.dim, autoSkip: true, maxTicksLimit: 14, maxRotation: 0 } },
-    y: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: yTickCb }, beginAtZero: false },
-  };
-}
-
-// Linear "days since start" x-axis, used by the calendar charts in aligned mode.
-function portalDayScale(yTickCb) {
-  return {
-    x: { type: 'linear', grid: { color: CT.grid }, ticks: { color: CT.dim, maxRotation: 0, callback: (v, _i, ts) => fmtTick(v, ts, 'd') }, title: { display: true, text: 'Days since start', color: CT.dim }, beginAtZero: true },
-    y: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: yTickCb }, beginAtZero: false },
-  };
-}
-
-const PORTAL_LEGEND = { display: true, position: 'bottom', labels: { color: CT.dim, usePointStyle: true, boxWidth: 8, padding: 12 } };
-
-function renderPortal() {
-  destroyPortalCharts();
-  const sel = [...portalSelected].map(t => portalDataCache[t]).filter(Boolean);
-  const empty = document.getElementById('portal-empty');
-  const content = document.getElementById('portal-content');
-  if (!sel.length) {
-    empty.style.display = 'block';
-    content.style.display = 'none';
-    return;
-  }
-  empty.style.display = 'none';
-  content.style.display = 'block';
-
-  const dates = portalUnionDates(sel);
-  const withChars = sel.filter(d => d.total_chars > 0);
-
-  renderPortalTable(sel);
-  renderPortalSpeed(withChars, dates);
-  renderPortalNorm(withChars);
-  renderPortalCum(sel, dates, 'chars', 'chart-portal-cum-chars', 'portal-cum-chars', v => fmtChars(v));
-  renderPortalCum(sel, dates, 'hours', 'chart-portal-cum-time', 'portal-cum-time', v => v.toFixed(0) + 'h');
-  renderPortalGain(withChars);
-  renderPortalScatter(withChars);
-}
-
-function renderPortalTable(sel) {
-  const dash = '—';
-  const rows = sel.map(d => {
-    const color = portalColorMap[d.key] || '#6B6B8A';
-    const speed = d.total_chars > 0 && d.total_secs > 0 ? fmtChars(Math.round(d.avg_speed)) + '/h' : dash;
-    const cpd = d.total_chars > 0 && d.days_count ? fmtChars(Math.round(d.total_chars / d.days_count)) : dash;
-    // Avg day, not avg session: GSM/ttsu collapse a day into one session row while
-    // manual logging can write several, so per-session would not be comparable.
-    const avgDay = d.days_count ? fmtTime(d.total_secs / d.days_count) : dash;
-    return `<tr>
-      <td><span class="dot" style="background:${color}"></span>${escHtml(d.display_title)}</td>
-      <td>${fmtTime(d.total_secs)}</td>
-      <td>${d.total_chars > 0 ? fmtChars(d.total_chars) : dash}</td>
-      <td>${speed}</td>
-      <td>${cpd}</td>
-      <td>${avgDay}</td>
-      <td>${d.days_count}</td>
-    </tr>`;
-  }).join('');
-  document.getElementById('portal-table-wrap').innerHTML = `
-    <table class="portal-table">
-      <thead><tr>
-        <th>Title</th><th>Total time</th><th>Total chars</th><th>Avg speed</th>
-        <th>Chars/active day</th><th>Avg day</th><th>Active days</th>
-      </tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`;
-}
-
-function renderPortalSpeed(withChars, dates) {
-  const section = document.getElementById('portal-speed-section');
-  if (!withChars.length) { section.style.display = 'none'; return; }
-  section.style.display = 'block';
-  const rolling = document.getElementById('portal-rolling-toggle').checked;
-  const aligned = portalIsAligned();
-  const datasets = withChars.map(d => portalLineDataset(
-    d,
-    aligned ? portalSpeedPoints(d, rolling)
-            : (rolling ? portalAlignedRolling(d, dates) : portalAlignedRaw(d, dates)),
-    { spanGaps: rolling, pointRadius: rolling ? 0 : 2, pointHoverRadius: 5 }
-  ));
-  charts['portal-speed'] = new Chart(document.getElementById('chart-portal-speed').getContext('2d'), {
-    type: 'line',
-    data: aligned ? { datasets } : { labels: dates, datasets },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false,
-      interaction: { mode: aligned ? 'nearest' : 'index', intersect: false },
-      plugins: {
-        legend: PORTAL_LEGEND,
-        tooltip: { callbacks: { label: c => c.parsed.y != null ? `${c.dataset.label}: ${fmtChars(Math.round(c.parsed.y))}/h${aligned ? ' @ day ' + c.parsed.x : ''}` : '' } },
-      },
-      scales: aligned ? portalDayScale(v => fmtChars(v)) : portalDateScale(v => fmtChars(v)),
-    },
-  });
-  portalAttachZoom('portal-speed', 'chart-portal-speed');
-}
-
-function renderPortalNorm(withChars) {
-  const section = document.getElementById('portal-norm-section');
-  if (!withChars.length) { section.style.display = 'none'; return; }
-  section.style.display = 'block';
-  const byDay = document.getElementById('portal-norm-toggle').checked;
-  const datasets = withChars.map(d => portalLineDataset(d, portalNormPoints(d, byDay),
-    { spanGaps: true, pointRadius: 0, pointHoverRadius: 5 }));
-  const unit = byDay ? 'd' : 'h';
-  charts['portal-norm'] = new Chart(document.getElementById('chart-portal-norm').getContext('2d'), {
-    type: 'line',
-    data: { datasets },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false,
-      parsing: false,
-      interaction: { mode: 'nearest', intersect: false },
-      plugins: {
-        legend: PORTAL_LEGEND,
-        tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmtChars(Math.round(c.parsed.y))}/h @ ${c.parsed.x.toFixed(byDay ? 0 : 1)}${unit}` } },
-      },
-      scales: {
-        x: { type: 'linear', grid: { color: CT.grid }, ticks: { color: CT.dim, maxRotation: 0, callback: (v, _i, ts) => fmtTick(v, ts, unit) }, title: { display: true, text: byDay ? 'Reading day' : 'Hours into title', color: CT.dim } },
-        y: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: v => fmtChars(v) }, beginAtZero: false },
-      },
-    },
-  });
-  portalAttachZoom('portal-norm', 'chart-portal-norm');
-}
-
-function renderPortalCum(sel, dates, field, canvasId, chartKey, yTickCb) {
-  const aligned = portalIsAligned();
-  const datasets = sel
-    .filter(d => field === 'hours' || d.total_chars > 0)
-    .map(d => portalLineDataset(d,
-      aligned ? portalCumPoints(d, field) : portalCumulative(d, dates, field),
-      { spanGaps: true, pointRadius: 0, pointHoverRadius: 4 }));
-  charts[chartKey] = new Chart(document.getElementById(canvasId).getContext('2d'), {
-    type: 'line',
-    data: aligned ? { datasets } : { labels: dates, datasets },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false,
-      interaction: { mode: aligned ? 'nearest' : 'index', intersect: false },
-      plugins: {
-        legend: PORTAL_LEGEND,
-        tooltip: { callbacks: { label: c => c.parsed.y != null ? `${c.dataset.label}: ${field === 'chars' ? fmtChars(Math.round(c.parsed.y)) + ' chars' : c.parsed.y.toFixed(1) + 'h'}${aligned ? ' @ day ' + c.parsed.x : ''}` : '' } },
-      },
-      scales: aligned ? portalDayScale(yTickCb) : portalDateScale(yTickCb),
-    },
-  });
-  portalAttachZoom(chartKey, canvasId);
-}
-
-function renderPortalGain(withChars) {
-  const section = document.getElementById('portal-gain-section');
-  const gains = withChars.map(d => ({ d, g: portalSpeedGain(d) }));
-  const ok = gains.filter(x => x.g).sort((a, b) => b.g.pct - a.g.pct);
-  const excluded = gains.filter(x => !x.g).map(x => x.d.display_title);
-  if (!ok.length) { section.style.display = 'none'; return; }
-  section.style.display = 'block';
-  charts['portal-gain'] = new Chart(document.getElementById('chart-portal-gain').getContext('2d'), {
-    type: 'bar',
-    data: {
-      labels: ok.map(x => x.d.display_title),
-      datasets: [{
-        data: ok.map(x => x.g.pct),
-        backgroundColor: ok.map(x => portalColorMap[x.d.key] || '#6B6B8A'),
-        borderRadius: 4,
-      }],
-    },
-    options: {
-      indexAxis: 'y',
-      responsive: true, maintainAspectRatio: false, animation: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: { label: c => {
-          const g = ok[c.dataIndex].g;
-          return `${fmtChars(Math.round(g.early))} → ${fmtChars(Math.round(g.late))}/h  (${g.pct >= 0 ? '+' : ''}${g.pct.toFixed(0)}%)`;
-        } } },
-      },
-      scales: {
-        x: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: (v, _i, ts) => fmtTick(v, ts, '%') }, beginAtZero: true },
-        y: { grid: { display: false }, ticks: { color: CT.dim } },
-      },
-    },
-  });
-  const note = document.getElementById('portal-gain-note');
-  note.textContent = excluded.length ? `Not enough data: ${excluded.join(', ')}` : '';
-}
-
-function renderPortalScatter(withChars) {
-  const section = document.getElementById('portal-scatter-section');
-  if (!withChars.length) { section.style.display = 'none'; return; }
-  section.style.display = 'block';
-  const maxHours = Math.max(...withChars.map(d => d.total_secs / 3600), 1);
-  const datasets = withChars.map(d => {
-    const color = portalColorMap[d.key] || '#6B6B8A';
-    const hours = d.total_secs / 3600;
-    const r = 6 + 16 * Math.sqrt(hours / maxHours);
-    return {
-      label: d.display_title,
-      data: [{ x: d.total_chars, y: d.avg_speed, r, _hours: hours }],
-      backgroundColor: color + 'cc',
-      borderColor: color,
-      borderWidth: 1,
-      hoverRadius: r + 2,
-    };
-  });
-  charts['portal-scatter'] = new Chart(document.getElementById('chart-portal-scatter').getContext('2d'), {
-    type: 'bubble',
-    data: { datasets },
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false,
-      plugins: {
-        legend: PORTAL_LEGEND,
-        tooltip: { callbacks: { label: c => {
-          const p = c.raw;
-          return `${c.dataset.label}: ${fmtChars(p.x)} chars, ${fmtChars(Math.round(p.y))}/h, ${fmtTime(p._hours * 3600)}`;
-        } } },
-      },
-      scales: {
-        x: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: v => fmtChars(v) }, title: { display: true, text: 'Total characters', color: CT.dim } },
-        y: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: v => fmtChars(v) }, title: { display: true, text: 'Avg speed (chars/h)', color: CT.dim }, beginAtZero: false },
-      },
-    },
-  });
-}
-
-function onPortalSpeedMode() {
-  destroyChart('portal-speed');
-  const sel = [...portalSelected].map(t => portalDataCache[t]).filter(Boolean);
-  renderPortalSpeed(sel.filter(d => d.total_chars > 0), portalUnionDates(sel));
-}
-
-function onPortalNormMode() {
-  destroyChart('portal-norm');
-  const sel = [...portalSelected].map(t => portalDataCache[t]).filter(Boolean);
-  renderPortalNorm(sel.filter(d => d.total_chars > 0));
-}
-
-// Re-render just the three calendar charts the align toggle affects.
-function onPortalAlign() {
-  const sel = [...portalSelected].map(t => portalDataCache[t]).filter(Boolean);
-  const dates = portalUnionDates(sel);
-  const withChars = sel.filter(d => d.total_chars > 0);
-  destroyChart('portal-speed');     renderPortalSpeed(withChars, dates);
-  destroyChart('portal-cum-chars'); renderPortalCum(sel, dates, 'chars', 'chart-portal-cum-chars', 'portal-cum-chars', v => fmtChars(v));
-  destroyChart('portal-cum-time');  renderPortalCum(sel, dates, 'hours', 'chart-portal-cum-time', 'portal-cum-time', v => v.toFixed(0) + 'h');
-}
-
 // ── Media to-read list ──────────────────────────────────────────────────────
 // Backlog of titles not started yet. Same tabs-and-rows model as the dev notes:
 // every item lives in exactly one category, and there's always ≥1 category.
@@ -9045,7 +8505,7 @@ let toreadCats      = [];    // [{id, name}]; always ≥1 after a load
 let toreadActiveCat = null;  // numeric category id, or null for the All tab
 
 async function openToRead() {
-  showMediaView('toread');                  // visibility FIRST, like openStatPortal
+  showMediaView('toread');                  // visibility FIRST
   await loadToRead();
 }
 
