@@ -1166,6 +1166,21 @@
   </div>
 </div>
 
+<!-- ── Day view (a clicked heatmap square) ─────────────────────────────────
+     Sits before the confirm and edit dialogs so those open on top of it. -->
+<div id="day-overlay" style="display:none" onclick="if (event.target === this) closeDayView()">
+  <div id="day-dialog" class="card" role="dialog" aria-modal="true" aria-labelledby="day-title">
+    <div class="day-head">
+      <button class="btn btn-outline btn-sm" onclick="stepDayView(-1)" title="Previous day (←)" aria-label="Previous day">←</button>
+      <button class="btn btn-outline btn-sm" id="day-next" onclick="stepDayView(1)" title="Next day (→)" aria-label="Next day">→</button>
+      <h2 id="day-title"></h2>
+      <button class="goal-dlg-x" onclick="closeDayView()" title="Close (Esc)" aria-label="Close">✕</button>
+    </div>
+    <div id="day-totals" class="day-totals"></div>
+    <div id="day-sessions"></div>
+  </div>
+</div>
+
 <!-- ── Confirm dialog ──────────────────────────────────────────────────── -->
 <div id="confirm-overlay" style="display:none">
   <div id="confirm-dialog" class="card">
@@ -1239,9 +1254,19 @@
         <span class="goal-kind-name">Lifetime milestone</span>
         <span class="goal-kind-sub"></span>
       </button>
+      <button class="goal-kind" data-kind="title" onclick="setGoalKind('title')">
+        <span class="goal-kind-name">Finish a title</span>
+        <span class="goal-kind-sub"></span>
+      </button>
     </div>
+    <!-- goal-f-*: which kinds a field belongs to. "Finish a title" swaps what
+         to count for which title (#goal-dialog.is-title in ui.css). -->
     <div class="goal-dlg-grid">
-      <div class="form-group">
+      <div class="form-group goal-f-title">
+        <label for="goal-title">Title</label>
+        <select id="goal-title" onchange="onGoalTitleChange()"></select>
+      </div>
+      <div class="form-group goal-f-count">
         <label for="goal-metric">Count</label>
         <select id="goal-metric" onchange="onGoalMetricChange()">
           <option value="time_seconds">Hours</option>
@@ -1249,7 +1274,7 @@
           <option value="notes_added">Anki notes</option>
         </select>
       </div>
-      <div class="form-group">
+      <div class="form-group goal-f-count">
         <label for="goal-amount" id="goal-amount-label">Hours</label>
         <div class="goal-amount-row">
           <input type="number" id="goal-amount" min="0" step="any" oninput="refreshGoalSummary()">
@@ -1264,11 +1289,11 @@
         <label for="goal-deadline">By</label>
         <input type="text" id="goal-deadline" placeholder="deadline" onchange="onGoalDatesChange()">
       </div>
-      <div class="form-group">
+      <div class="form-group goal-f-count">
         <label for="goal-activity">Activity</label>
         <select id="goal-activity" onchange="refreshGoalBasis()"><option value="">All activities</option></select>
       </div>
-      <div class="form-group">
+      <div class="form-group goal-f-name">
         <label for="goal-label">Name</label>
         <input type="text" id="goal-label" oninput="refreshGoalSummary()">
       </div>

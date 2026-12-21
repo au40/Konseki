@@ -585,6 +585,15 @@ function charsExcludedBadgeHtml(counted) {
     : '';
 }
 
+// Day view only (absent elsewhere, which reads as counted): a row whose time is
+// held out of every total, so its missing duration doesn't look like a bug.
+function timeExcludedBadgeHtml(counted) {
+  return counted === false
+    ? `<span class="session-chars" style="color:var(--muted)" ` +
+      `title="This entry's time is left out of your totals. Either it was imported for its characters only, or the time is already logged elsewhere that day">time not counted</span>`
+    : '';
+}
+
 function makeSessionRow(s) {
   const color  = acolor(s.activity_type);
   // Signed: a negative overlay reads "−Nm dead time", a positive one "+Nm added".
@@ -602,6 +611,7 @@ function makeSessionRow(s) {
       ${s.chars   > 0 ? `<span class="session-chars">${fmtChars(s.chars)} chars</span>` : ''}
       ${s.chars   > 0 ? charsExcludedBadgeHtml(s.chars_counted) : ''}
       ${s.cards   > 0 ? `<span class="session-chars">${fmtChars(s.cards)} cards</span>` : ''}
+      ${timeExcludedBadgeHtml(s.time_counted)}
       ${adjM ? `<span class="session-chars" style="color:var(--warn)">${adjM < 0 ? `−${-adjM}m dead time` : `+${adjM}m added`}</span>` : ''}
       <button class="btn btn-xs btn-danger" onclick="doDeleteSession(${s.id}, this)">✕</button>
       ${editTimeBtnHtml(s)}
@@ -739,6 +749,7 @@ async function submitGsmEdit() {
   closeGsmEdit();
   statsCache = {};
   setStatus('Adjustments saved');
+  refreshDayView();
   if (currentPage === 'dashboard') loadDashboard();
   else if (currentPage === 'history') loadHistory();
 }
@@ -752,6 +763,7 @@ async function doDeleteSession(id, btn) {
     btn.closest('.session-row').remove();
     statsCache = {};
     setStatus('Session deleted');
+    refreshDayView();
     if (currentPage === 'dashboard') loadDashboard();
   } else {
     btn.disabled = false;
@@ -872,7 +884,7 @@ function renderHeatmap(containerId, data, maxDays, showLabels, yearMode) {
       } else {
         const color = heatmapColor(day.secs);
         const tip   = `${day.date}  ${fmtTime(day.secs)}`;
-        html += `<div class="heatmap-cell" style="background:${color}" title="${tip}"></div>`;
+        html += `<div class="heatmap-cell" data-date="${day.date}" style="background:${color}" title="${tip}"></div>`;
       }
     });
     html += '</div>';
@@ -891,6 +903,87 @@ function renderHeatmap(containerId, data, maxDays, showLabels, yearMode) {
   html += '</div>';
 
   container.innerHTML = html;
+  container.onclick = e => {
+    const cell = e.target.closest('.heatmap-cell[data-date]');
+    if (cell) openDayView(cell.dataset.date);
+  };
+}
+
+// ── Day view ────────────────────────────────────────────────────────────────
+// What a heatmap square is made of: that date's rows, exactly as History draws
+// them, under totals from the same per-day maps the square and the Stats page
+// read. ←/→ walk to the neighbouring days.
+let dayViewDate = null;   // the open date, null when closed
+
+function isoShiftDay(iso, n) {
+  const d = dateFromISO(iso);
+  d.setDate(d.getDate() + n);
+  return isoDateFromObj(d);
+}
+
+async function openDayView(iso) {
+  dayViewDate = iso;
+  document.getElementById('day-overlay').style.display = 'flex';
+  document.addEventListener('keydown', onDayViewKey);
+  await refreshDayView();
+}
+
+function closeDayView() {
+  dayViewDate = null;
+  document.getElementById('day-overlay').style.display = 'none';
+  document.removeEventListener('keydown', onDayViewKey);
+}
+
+function stepDayView(n) {
+  if (!dayViewDate || (n > 0 && dayViewDate >= today())) return;
+  dayViewDate = isoShiftDay(dayViewDate, n);
+  refreshDayView();
+}
+
+// Also called after an edit, a delete or a GSM pull, so an open day follows its
+// data. A no-op when nothing is open.
+async function refreshDayView() {
+  const want = dayViewDate;
+  if (!want) return;
+  const d = await window.pywebview.api.get_day(want);
+  if (dayViewDate !== want) return;   // stepped on, or closed, while it loaded
+  renderDayView(d && d.ok ? d : { date: want, sessions: [], error: (d && d.error) || 'Could not load this day.' });
+}
+
+function dayTotalsHTML(d) {
+  return [
+    d.secs  > 0 ? `<span><b>${fmtTime(d.secs)}</b>total</span>` : '',
+    d.chars > 0 ? `<span><b>${fmtChars(d.chars)}</b>characters</span>` : '',
+    d.cph   > 0 ? `<span><b>${fmtChars(d.cph)}</b>chars/hour</span>` : '',
+    d.cards > 0 ? `<span><b>${d.cards.toLocaleString()}</b>cards</span>` : '',
+  ].join('');
+}
+
+function renderDayView(d) {
+  document.getElementById('day-title').textContent = dateFromISO(d.date).toLocaleDateString(undefined,
+    { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  document.getElementById('day-next').disabled = d.date >= today();
+  const totals = document.getElementById('day-totals');
+  totals.innerHTML = dayTotalsHTML(d);
+  totals.style.display = totals.innerHTML ? '' : 'none';
+  const list = document.getElementById('day-sessions');
+  list.className = d.sessions.length ? 'session-list' : '';
+  list.innerHTML = '';
+  list.scrollTop = 0;
+  if (!d.sessions.length) {
+    list.innerHTML = `<p class="empty-msg">${escHtml(d.error || 'Nothing logged this day.')}</p>`;
+    return;
+  }
+  d.sessions.forEach(s => list.appendChild(makeSessionRow(s)));
+}
+
+// A confirm or edit dialog opened from a row sits on top and owns the keys.
+function onDayViewKey(e) {
+  if (['confirm-overlay', 'gsm-edit-overlay', 'edit-log-overlay'].some(id =>
+        document.getElementById(id).style.display !== 'none')) return;
+  if (e.key === 'Escape')          closeDayView();
+  else if (e.key === 'ArrowLeft')  { e.preventDefault(); stepDayView(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); stepDayView(1); }
 }
 
 // ── GSM pull ────────────────────────────────────────────────────────────────
@@ -1347,6 +1440,7 @@ async function submitLogEdit() {
     closeLogEdit();
     statsCache = {};
     setStatus('Session updated');
+    refreshDayView();
     if      (currentPage === 'history')   loadHistory();
     else if (currentPage === 'dashboard') loadDashboard();
   } else {
@@ -4075,7 +4169,9 @@ function makeGoalCard(g) {
       </div>
       <div style="font-size:10px;color:var(--muted);margin-top:2px">${periodRange}${g.track_chars ? ` · <span class="goal-chars-companion">${fmtChars(Math.round(periodChars))} chars ${periodLabel === 'Today' ? 'today' : 'this ' + (periodUnit === '/week' ? 'week' : 'month')}</span>` : ''}</div>`;
   } else if (g.is_overdue) {
-    chunkHtml = `<div class="goal-chunk" style="color:var(--danger)">Missed deadline — ${fmtMetric(g.remaining)} still remaining</div>`;
+    chunkHtml = `<div class="goal-chunk" style="color:var(--danger)">${g.title_completed
+      ? 'Finished after the deadline'
+      : `Missed deadline — ${fmtMetric(g.remaining)} still remaining`}</div>`;
   }
 
   // The projected finish used to be a chip on the card, next to a button that
@@ -4088,7 +4184,8 @@ function makeGoalCard(g) {
   const bankedColor = banked ? { success: CT.success, warn: CT.warn, dim: 'var(--dim)' }[banked.tone] : '';
 
   // A notes goal's numbers are bare counts ("120 / 300"), so say what they count.
-  const actLabel = g.metric === 'notes_added' ? ' · Anki notes'
+  const actLabel = g.title ? (g.target > 0 ? ' chars' : '')
+                 : g.metric === 'notes_added' ? ' · Anki notes'
                  : g.activity_type ? ` · ${g.activity_type}` : '';
   const raisedLabel = (g.raised_by || 0) > 0
     ? ` <span style="color:var(--muted)" title="Auto-raise added ${fmtMetric(g.raised_by)} for going past ${fmtGoalDays(g.raise_cap_days)} ahead">(raised from ${fmtMetric(g.base_target)})</span>`
@@ -4102,6 +4199,12 @@ function makeGoalCard(g) {
   const milestoneLabel = g.milestone != null
     ? ` · <span title="The target is what was left to reach this lifetime total when the goal started">to reach ${fmtMetric(g.milestone)} lifetime</span>`
     : '';
+  // A title goal's bar is what was left when it started, so the footer says how
+  // far through the whole title that puts you — the Media page's figure.
+  const titleLabel = g.title
+    ? ` · <span title="${fmtMetric(g.title_read)} of ${fmtMetric(g.title_length)} characters">${escHtml(g.title_display)}: ${
+        fmtPct(g.title_length > 0 ? Math.min(100, g.title_read / g.title_length * 100) : 100)}% read</span>`
+    : '';
   const charsLabel = g.track_chars
     ? ` · <span class="goal-chars-companion">${fmtChars(Math.round(g.chars_completed || 0))} chars</span>`
     : '';
@@ -4114,7 +4217,7 @@ function makeGoalCard(g) {
 
   el.innerHTML = `
     <div class="goal-card-header">
-      <span class="goal-label">${g.label}</span>
+      <span class="goal-label">${escHtml(g.label)}</span>
       <div class="goal-badges">
         ${statusBadge}
         ${finishBtn}
@@ -4140,12 +4243,14 @@ function makeGoalCard(g) {
       })()}
     </div>
     <div class="goal-meta">
-      <span class="goal-numbers">${fmtMetric(g.completed)} / ${fmtMetric(g.target)}${raisedLabel}${actLabel}${charsLabel}</span>
+      <span class="goal-numbers">${g.title && g.target <= 0   // finished with nothing read since the start
+        ? `${fmtMetric(g.title_read)} read, all before this goal started`
+        : `${fmtMetric(g.completed)} / ${fmtMetric(g.target)}`}${raisedLabel}${actLabel}${charsLabel}</span>
       <span class="goal-pct" style="color:${fillColor}">${fmtPct(pct)}%</span>
     </div>
     ${chunkHtml}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px">
-      <div style="font-size:10px;color:var(--muted)">deadline: ${g.deadline} · started: ${g.start_date}${milestoneLabel}${capLabel}</div>
+      <div style="font-size:10px;color:var(--muted)">deadline: ${g.deadline} · started: ${g.start_date}${milestoneLabel}${titleLabel}${capLabel}</div>
       <div style="display:flex;align-items:center;gap:8px">
         <button class="btn btn-xs goal-burnup-btn${burnupOpen ? ' active' : ''}" id="goal-burnup-btn-${g.id}"
                 title="Where your current pace lands, against the pace this goal needs"
@@ -4379,19 +4484,22 @@ async function renderGoalBurnup(id) {
 //               total (chunk_period daily / weekly / monthly)
 //   total     — the total itself (chunk_period 'none')
 //   milestone — a lifetime total (chunk_period 'milestone'; db.py splits it)
+//   title     — one title to finish (chunk_period 'title'); its length is the
+//               amount, so there's no number to type
 // Underneath, every kind is one window total T — what has to be read between
 // the start date and the deadline. Switching kind (or a pace's period)
 // converts the amount box through T, so it stays the same goal written a
 // different way, and an existing goal can become any other kind. The summary
-// line shows T's daily share for all three, the same plan amount the card's
+// line shows T's daily share for every kind, the same plan amount the card's
 // arrow measures against.
 const GOAL_ISO = /^\d{4}-\d{2}-\d{2}$/;
-const GOAL_KIND_OF = { daily: 'pace', weekly: 'pace', monthly: 'pace', none: 'total', milestone: 'milestone' };
+const GOAL_KIND_OF = { daily: 'pace', weekly: 'pace', monthly: 'pace', none: 'total', milestone: 'milestone', title: 'title' };
 const GOAL_KIND_EXAMPLES = {
   time_seconds: { pace: '2h a day until a date', total: '100h by March',          milestone: '2,000h all-time' },
   chars_read:   { pace: '20k chars a day',       total: '1 mil chars by March',   milestone: '10 mil chars all-time' },
   notes_added:  { pace: '20 notes a day',        total: '500 notes by March',     milestone: '5,000 notes all-time' },
 };
+const GOAL_TITLE_EXAMPLE = 'One game or book, by a date';   // the same whatever is counted
 const GOAL_PERIOD_WORD = { daily: 'day', weekly: 'week', monthly: 'month' };
 
 // Days in a goal, both ends counted — db.py's total_days. null if either date
@@ -4416,14 +4524,15 @@ function goalPacePeriods(period, days) {
 function goalWindowTotal(kind, period, amount, days, baseline) {
   if (!(amount > 0)) return null;
   if (kind === 'total')     return amount;
-  if (kind === 'milestone') return baseline == null ? null : amount - baseline;
+  if (kind === 'milestone' || kind === 'title') return baseline == null ? null : amount - baseline;
   return days ? amount * goalPacePeriods(period, days) : null;
 }
 
 // The inverse: the amount box's figure for a kind, given T. null when T isn't
-// a goal (nothing left to read) or can't be expressed in that kind yet.
+// a goal (nothing left to read) or can't be expressed in that kind yet. A
+// title's length is a fact about the title, never converted to.
 function goalAmountFromTotal(kind, period, total, days, baseline) {
-  if (total == null || !(total > 0)) return null;
+  if (total == null || !(total > 0) || kind === 'title') return null;
   if (kind === 'total')     return total;
   if (kind === 'milestone') return baseline == null ? null : baseline + total;
   return days ? total / goalPacePeriods(period, days) : null;
@@ -4448,11 +4557,24 @@ function goalAmountWords(metric, v) {
 
 // The summary line. s = { kind, period, metric, amount, start, deadline };
 // basis = db_goal_milestone_basis ({ baseline, lifetime }) or null while it
-// loads. Pure, so verify_ui.js can check it without a DOM.
+// loads — for a title, db_goal_title_basis (the same two plus length and
+// completed). Pure, so verify_ui.js can check it without a DOM.
 function goalFormSummary(s, basis) {
   const fmt  = v => fmtGoalMetric({ metric: s.metric }, v);
   const days = goalDaysBetween(s.start, s.deadline);
   const parts = [];
+  if (s.kind === 'title') {
+    if (!s.title) return { html: s.noTitles
+      ? 'No titles to pick yet. A title needs a known length, which you can add on its page in Media.'
+      : 'Pick a title. Only unfinished ones with a known length are listed.', past: false };
+    if (!basis) return { html: '…', past: false };
+    if (basis.completed) return { html: `Finished — <b>${fmt(basis.lifetime)}</b> characters read`, past: false };
+    const left = goalWindowTotal('title', s.period, basis.length, days, basis.baseline);
+    parts.push(`<b>${fmt(basis.lifetime)}</b> of <b>${fmt(basis.length)}</b> characters read`);
+    if (!days) parts.push('Pick a deadline to see how it splits');
+    else if (left > 0) parts.push(`<b>${fmt(left / days)}</b>/day over ${days.toLocaleString()} day${days === 1 ? '' : 's'}`);
+    return { html: parts.join(' · '), past: false };
+  }
   if (s.kind === 'milestone' && basis) {
     parts.push(`You're at <b>${fmt(basis.lifetime)}</b>`);
     if (s.amount > 0 && s.amount <= basis.lifetime)
@@ -4472,8 +4594,13 @@ function goalFormSummary(s, basis) {
 }
 
 // The name a goal gets when the Name box is left blank, e.g. "2h/day until
-// Dec 2027", "Reading · 100h by Mar 2027", "2,000h lifetime by Dec 2027".
+// Dec 2027", "Reading · 100h by Mar 2027", "2,000h lifetime by Dec 2027",
+// "Finish 硝子の街 by Jan 31".
 function goalAutoName(s) {
+  if (s.kind === 'title') {
+    if (!s.title) return '';
+    return `Finish ${s.titleName || s.title}${GOAL_ISO.test(s.deadline || '') ? ` by ${fmtShortDate(s.deadline)}` : ''}`;
+  }
   if (!(s.amount > 0)) return '';
   const amt = goalAmountWords(s.metric, s.amount);
   const by  = GOAL_ISO.test(s.deadline || '')
@@ -4493,12 +4620,14 @@ function goalFormFromGoal(g) {
   const kind   = GOAL_KIND_OF[g.chunk_period] || 'total';
   const period = kind === 'pace' ? g.chunk_period : 'daily';
   const days   = goalDaysBetween(g.start_date, g.deadline);
+  if (kind === 'title') return { kind, period, amount: null, stored: null };   // the title is the amount
   const stored = kind === 'milestone' ? g.milestone : g.base_target;
   const amount = kind === 'pace' && days ? stored / goalPacePeriods(period, days) : stored;
   return { kind, period, amount, stored };
 }
 
-let goalDlg = null;   // { id, kind, period, exact, basis, basisSeq, stored }
+// { id, kind, period, exact, basis, basisSeq, stored, titleBasis, before, noTitles }
+let goalDlg = null;
 
 // The amount box, read in stored units. When the box still shows the text the
 // dialog wrote into it, the exact figure behind that text is used, so opening
@@ -4519,7 +4648,7 @@ function setGoalDlgAmount(value) {
 
 function readGoalDlg() {
   const startTyped = document.getElementById('goal-start').value.trim();
-  return {
+  const s = {
     kind:     goalDlg.kind,
     period:   goalDlg.period,
     metric:   document.getElementById('goal-metric').value,
@@ -4529,6 +4658,43 @@ function readGoalDlg() {
     startTyped,
     deadline: document.getElementById('goal-deadline').value.trim(),
   };
+  if (s.kind !== 'title') return s;
+  // The count, amount and activity fields are hidden, still holding whatever
+  // another kind left in them; a title goal is that title's characters.
+  const opt = document.getElementById('goal-title').selectedOptions[0];
+  return { ...s, metric: 'chars_read', activity: null,
+           amount: goalDlg.titleBasis ? goalDlg.titleBasis.length : null,
+           title: opt ? opt.value : '', titleName: opt ? opt.dataset.name : '',
+           noTitles: goalDlg.noTitles };
+}
+
+// The title picker. The dialog opens before the list arrives, so an edited
+// goal's own title goes in first — it may be finished, and not on the list.
+function setGoalTitleOptions(titles, own) {
+  const sel  = document.getElementById('goal-title');
+  const keep = sel.value || (own ? own.title : '');
+  sel.innerHTML = '';
+  const add = (value, name, text) => {
+    const o = document.createElement('option');
+    o.value = value; o.dataset.name = name; o.textContent = text;
+    sel.appendChild(o);
+  };
+  add('', '', titles ? 'Choose…' : 'Loading…');
+  if (own && !(titles || []).some(t => t.title === own.title)) add(own.title, own.title_display, own.title_display);
+  (titles || []).forEach(t =>
+    add(t.title, t.display_title, `${t.display_title} (${fmtPct(t.read / t.length * 100)}% read)`));
+  sel.value = keep;
+}
+
+async function loadGoalTitles(own) {
+  const dlg = goalDlg;
+  setGoalTitleOptions(null, own);
+  let titles = [];
+  try { titles = (await window.pywebview.api.get_goal_titles()) || []; } catch (e) { titles = []; }
+  if (goalDlg !== dlg) return;        // closed or reopened meanwhile
+  goalDlg.noTitles = !titles.length && !own;
+  setGoalTitleOptions(titles, own);
+  refreshGoalSummary();
 }
 
 async function openGoalDialog(id = null) {
@@ -4536,7 +4702,8 @@ async function openGoalDialog(id = null) {
   if (id != null && !g) return;
   await populateGoalActivitySelect();
   goalDlg = { id: g ? g.id : null, kind: 'pace', period: 'daily', exact: null,
-              basis: null, basisSeq: 0, stored: null };
+              basis: null, basisSeq: 0, stored: null, titleBasis: null, before: null, noTitles: false };
+  document.getElementById('goal-title').value = '';
   const set = (elId, v) => { document.getElementById(elId).value = v; };
   // Dates are written straight into the inputs, not through flatpickr's
   // setDate: the deadline picker's minDate would drop an overdue goal's date.
@@ -4562,9 +4729,10 @@ async function openGoalDialog(id = null) {
   const fb = document.getElementById('goal-feedback');
   fb.className = 'feedback'; fb.textContent = '';
   document.getElementById('goal-overlay').style.display = 'flex';
+  loadGoalTitles(g && g.title ? g : null);
   refreshGoalSummary();
   refreshGoalBasis();
-  document.getElementById('goal-amount').focus();
+  document.getElementById(goalDlg.kind === 'title' ? 'goal-title' : 'goal-amount').focus();
 }
 
 function closeGoalDialog() {
@@ -4585,10 +4753,27 @@ function setGoalKind(kind) {
   const s    = readGoalDlg();
   const days = goalDaysBetween(s.start, s.deadline);
   const base = goalDlg.basis ? goalDlg.basis.baseline : null;
-  const T    = goalWindowTotal(s.kind, s.period, s.amount, days, base);
+  const from = goalDlg.kind;
   goalDlg.kind = kind;
-  if (s.amount != null) setGoalDlgAmount(goalAmountFromTotal(kind, goalDlg.period, T, days, base));
+  if (kind === 'title') {
+    // Nothing to convert: a title brings its own amount. The hidden box keeps
+    // its number, with a note of what it meant, for switching back.
+    goalDlg.before = { kind: from, T: goalWindowTotal(from, s.period, s.amount, days, base) };
+  } else if (from === 'title' && goalDlg.before) {
+    if (goalDlg.before.kind !== kind && goalDlgAmount() != null)
+      setGoalDlgAmount(goalAmountFromTotal(kind, goalDlg.period, goalDlg.before.T, days, base));
+  } else if (from === 'title') {
+    // Opened as a title goal: the same characters, written another way.
+    const tb = goalDlg.titleBasis;
+    document.getElementById('goal-metric').value = 'chars_read';
+    setGoalDlgAmount(goalAmountFromTotal(kind, goalDlg.period,
+      tb ? goalWindowTotal('title', null, tb.length, days, tb.baseline) : null, days, null));
+  } else {
+    const T = goalWindowTotal(from, s.period, s.amount, days, base);
+    if (s.amount != null) setGoalDlgAmount(goalAmountFromTotal(kind, goalDlg.period, T, days, base));
+  }
   refreshGoalSummary();
+  if (kind === 'title' || from === 'title') refreshGoalBasis();
 }
 
 function setGoalPeriod(period) {
@@ -4608,6 +4793,13 @@ function onGoalMetricChange() {
   refreshGoalBasis();
 }
 
+function onGoalTitleChange() {
+  if (!goalDlg) return;
+  const fb = document.getElementById('goal-feedback');   // "Pick a title." is answered
+  fb.className = 'feedback'; fb.textContent = '';
+  refreshGoalBasis();
+}
+
 // Dates change what a pace or a total adds up to, never what was typed: a pace
 // keeps its rate, a total its total, a milestone its lifetime figure. The
 // start date moves a milestone's baseline, so the basis is fetched again.
@@ -4622,21 +4814,27 @@ async function refreshGoalBasis() {
   if (!goalDlg) return;
   const seq = ++goalDlg.basisSeq;
   const s   = readGoalDlg();
+  const isTitle = s.kind === 'title', api = window.pywebview.api;
   let b = null;
-  try { b = await window.pywebview.api.get_goal_milestone_basis(s.metric, s.activity, s.startTyped || null); }
-  catch (e) { b = null; }
+  try {
+    b = !isTitle ? await api.get_goal_milestone_basis(s.metric, s.activity, s.startTyped || null)
+      : s.title  ? await api.get_goal_title_basis(s.title, s.startTyped || null) : null;
+  } catch (e) { b = null; }
   if (!goalDlg || seq !== goalDlg.basisSeq) return;   // closed, or a newer change asked
-  goalDlg.basis = b && b.ok ? b : null;
+  goalDlg[isTitle ? 'titleBasis' : 'basis'] = b && b.ok ? b : null;
   refreshGoalSummary();
 }
 
 function refreshGoalSummary() {
   if (!goalDlg) return;
   const s = readGoalDlg();
+  const examples = GOAL_KIND_EXAMPLES[document.getElementById('goal-metric').value] || {};
   document.querySelectorAll('#goal-kinds .goal-kind').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.kind === s.kind);
-    btn.querySelector('.goal-kind-sub').textContent = (GOAL_KIND_EXAMPLES[s.metric] || {})[btn.dataset.kind] || '';
+    btn.querySelector('.goal-kind-sub').textContent =
+      btn.dataset.kind === 'title' ? GOAL_TITLE_EXAMPLE : examples[btn.dataset.kind] || '';
   });
+  document.getElementById('goal-dialog').classList.toggle('is-title', s.kind === 'title');
   const unit = s.metric === 'time_seconds' ? 'Hours' : s.metric === 'notes_added' ? 'Notes' : 'Characters';
   document.getElementById('goal-amount-label').textContent =
     s.kind === 'pace' ? unit : s.kind === 'total' ? `${unit} in total` : `Lifetime ${unit.toLowerCase()}`;
@@ -4647,7 +4845,7 @@ function refreshGoalSummary() {
   if (s.metric === 'notes_added') act.value = '';
   act.disabled = s.metric === 'notes_added';
   document.getElementById('goal-track-chars-wrap').style.display = s.metric === 'time_seconds' ? '' : 'none';
-  const sum = goalFormSummary(s, goalDlg.basis);
+  const sum = goalFormSummary(s, s.kind === 'title' ? goalDlg.titleBasis : goalDlg.basis);
   const box = document.getElementById('goal-summary');
   box.innerHTML = sum.html;
   box.classList.toggle('is-past', sum.past);
@@ -4660,10 +4858,12 @@ async function saveGoalDialog() {
   const fb  = document.getElementById('goal-feedback');
   const err = msg => { fb.className = 'feedback err'; fb.textContent = msg; };
   const isNew = goalDlg.id == null;
-  const capVal   = document.getElementById('goal-raise-cap').value.trim();
+  const isTitle  = s.kind === 'title';
+  const capVal   = isTitle ? '' : document.getElementById('goal-raise-cap').value.trim();
   const raiseCap = capVal === '' ? null : parseFloat(capVal);
 
-  if (!(s.amount > 0))                  return err('Enter an amount above zero.');
+  if (isTitle && !s.title)              return err('Pick a title.');
+  if (!isTitle && !(s.amount > 0))      return err('Enter an amount above zero.');
   if (!GOAL_ISO.test(s.deadline))       return err('Pick a deadline.');
   if (isNew && s.deadline <= today())   return err('The deadline has to be after today.');
   if (s.startTyped && !GOAL_ISO.test(s.startTyped)) return err('The start date must be YYYY-MM-DD.');
@@ -4676,19 +4876,22 @@ async function saveGoalDialog() {
   // number. A pace whose total comes back within rounding of what was stored
   // keeps the stored figure exactly.
   const days = goalDaysBetween(s.start, s.deadline);
-  let target = s.kind === 'pace' ? goalWindowTotal('pace', s.period, s.amount, days, null) : s.amount;
+  // A title's figure is its length, which db.py looks up itself.
+  let target = s.kind === 'pace' ? goalWindowTotal('pace', s.period, s.amount, days, null)
+             : isTitle ? (s.amount || 0) : s.amount;
   if (target == null) return err('Pick a deadline.');
   if (goalDlg.stored != null && Math.abs(target - goalDlg.stored) <= 1e-9 * Math.abs(goalDlg.stored))
     target = goalDlg.stored;
 
-  const chunk      = s.kind === 'pace' ? s.period : s.kind === 'total' ? 'none' : 'milestone';
+  const chunk      = s.kind === 'pace' ? s.period : s.kind === 'total' ? 'none' : s.kind;
   const label      = document.getElementById('goal-label').value.trim() || goalAutoName(s);
   const trackChars = s.metric === 'time_seconds' && document.getElementById('goal-track-chars').checked;
   const api = window.pywebview.api;
   const r = isNew
-    ? await api.add_goal(label, s.metric, target, s.deadline, chunk, s.activity, trackChars, s.startTyped || null, raiseCap)
+    ? await api.add_goal(label, s.metric, target, s.deadline, chunk, s.activity, trackChars, s.startTyped || null, raiseCap,
+                         s.title || null)
     : await api.update_goal(goalDlg.id, label, target, s.deadline, s.activity, trackChars, s.startTyped || null, raiseCap,
-                            s.metric, chunk);
+                            s.metric, chunk, s.title || null);
   if (!r || !r.ok) return err((r && r.error) || 'Something went wrong saving the goal.');
   closeGoalDialog();
   statsCache = {};
@@ -7829,6 +8032,7 @@ async function deleteDevNote(id) {
 function onDataChanged() {
   statsCache = {};
   setStatus('New session ingested');
+  refreshDayView();
   if      (currentPage === 'dashboard') loadDashboard();
   else if (currentPage === 'history')   loadHistory();
   else if (currentPage === 'stats')     loadStats(currentRange);
@@ -9011,29 +9215,137 @@ function buildWrappedSlides(d) {
   }
 
   // 13 — the card
-  const stat = (l, v, s = '') => `<div class="wr-stat"><div class="l">${l}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
+  const card = wrCardModel(d);
   add('accent', `
     <div class="wr-card">
       <div class="wr-card-head">
-        <div class="wr-card-title">${escHtml(wrPeriodLabel(d.period))}<span>in Japanese${soFar}</span></div>
-        <div class="wr-card-brand">痕跡</div>
+        <div class="wr-card-title">${escHtml(card.title)}<span>${escHtml(card.sub)}</span></div>
+        <div class="wr-card-brand">${card.brand}</div>
       </div>
-      <div class="wr-card-grid">
-        ${stat('Time', fmtTime(d.secs), d.active_days ? `${fmtTime(perActive)} / active day` : '')}
-        ${stat('Characters', d.chars > 0 ? fmtChars(d.chars) : '—', d.cph > 0 ? `${d.cph.toLocaleString()} / hour` : '')}
-        ${stat('Active days', `${d.active_days}`, `of ${d.elapsed_days} · ${fmtPct(pct)}%`)}
-        ${stat('Longest streak', `${d.streak.days} day${d.streak.days === 1 ? '' : 's'}`, d.streak.days ? wrRange(d.streak.start, d.streak.end) : '')}
-        ${stat('Best day', d.best_day ? fmtTime(d.best_day.secs) : '—', d.best_day ? fmtShortDate(d.best_day.date) : '')}
-        ${year
-          ? stat('Best month', d.best_month ? wrMonthName(d.best_month.key) : '—', d.best_month ? fmtTime(d.best_month.secs) : '')
-          : stat('Titles', `${d.title_count}`, d.new_titles ? `${d.new_titles} new` : '')}
+      <div class="wr-card-grid">${card.stats.map(([l, v, s]) => `
+        <div class="wr-stat"><div class="l">${l}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`).join('')}
       </div>
-      ${d.top_titles.length ? `<div class="wr-card-top">${d.top_titles.slice(0, 3).map((r, i) =>
-        `<div><em>${i + 1}</em><span>${escHtml(r.display_title)}</span><b>${fmtTime(r.secs)}</b></div>`).join('')}</div>` : ''}
+      ${card.top.length ? `<div class="wr-card-top">${card.top.map(([name, time], i) =>
+        `<div><em>${i + 1}</em><span>${escHtml(name)}</span><b>${time}</b></div>`).join('')}</div>` : ''}
     </div>
-    <button class="wr-again" onclick="event.stopPropagation();showWrappedSlide(0)">↺ Watch again</button>`);
+    <div class="wr-card-actions">
+      <button class="btn btn-outline btn-sm" id="wr-save-btn" onclick="saveWrappedImage()">Save as image</button>
+      <button class="wr-again" onclick="showWrappedSlide(0)">↺ Watch again</button>
+    </div>
+    <div class="wr-save-note" id="wr-save-note" role="status"></div>`);
 
   return slides;
+}
+
+// The closing card's content, as text. The slide and the saved picture both
+// draw from this, so they can't show different figures.
+function wrCardModel(d) {
+  const year = d.kind === 'year';
+  const pct  = d.elapsed_days ? d.active_days / d.elapsed_days * 100 : 0;
+  return {
+    title: wrPeriodLabel(d.period),
+    sub:   `in Japanese${d.in_progress ? ' so far' : ''}`,
+    brand: '痕跡',
+    stats: [
+      ['Time', fmtTime(d.secs), d.active_days ? `${fmtTime(d.secs / d.active_days)} / active day` : ''],
+      ['Characters', d.chars > 0 ? fmtChars(d.chars) : '—', d.cph > 0 ? `${d.cph.toLocaleString()} / hour` : ''],
+      ['Active days', `${d.active_days}`, `of ${d.elapsed_days} · ${fmtPct(pct)}%`],
+      ['Longest streak', `${d.streak.days} day${d.streak.days === 1 ? '' : 's'}`, d.streak.days ? wrRange(d.streak.start, d.streak.end) : ''],
+      ['Best day', d.best_day ? fmtTime(d.best_day.secs) : '—', d.best_day ? fmtShortDate(d.best_day.date) : ''],
+      year
+        ? ['Best month', d.best_month ? wrMonthName(d.best_month.key) : '—', d.best_month ? fmtTime(d.best_month.secs) : '']
+        : ['Titles', `${d.title_count}`, d.new_titles ? `${d.new_titles} new` : ''],
+    ],
+    top: d.top_titles.slice(0, 3).map(r => [r.display_title, fmtTime(r.secs)]),
+  };
+}
+
+// The card as a canvas, drawn at twice its on-screen size in the current mode's
+// colours. Drawn by hand rather than captured from the page: the web view has
+// no capture call, and the usual workaround bundles a library for one picture.
+const WR_IMG = { scale: 2, margin: 36, w: 700, pad: 30, statH: 74, rowH: 25 };
+
+function drawWrappedCard(d) {
+  const m  = wrCardModel(d);
+  const cs = getComputedStyle(document.documentElement);
+  const v  = n => cs.getPropertyValue(n).trim();
+  const { scale, margin, w, pad, statH, rowH } = WR_IMG;
+  const rows  = Math.ceil(m.stats.length / 3);
+  const gridY = 82;
+  const topY  = gridY + rows * statH;
+  const h     = topY + (m.top.length ? 18 + m.top.length * rowH : 0) + 14;
+
+  const canvas = document.createElement('canvas');
+  canvas.width  = (w + margin * 2) * scale;
+  canvas.height = (h + margin * 2) * scale;
+  const c = canvas.getContext('2d');
+  c.scale(scale, scale);
+  c.fillStyle = v('--surface');
+  c.fillRect(0, 0, w + margin * 2, h + margin * 2);
+  c.translate(margin, margin);
+
+  // Card: fill, five-colour strip clipped to the rounded top, hairline border.
+  c.save();
+  c.beginPath(); c.roundRect(0, 0, w, h, 18); c.clip();
+  c.fillStyle = v('--card'); c.fillRect(0, 0, w, h);
+  const strip = c.createLinearGradient(0, 0, w, 0);
+  ['--accent', '--success', '--warn', '--purple', '--pink'].forEach((n, i) => strip.addColorStop(i / 4, v(n)));
+  c.fillStyle = strip; c.fillRect(0, 0, w, 4);
+  c.restore();
+  c.strokeStyle = v('--grid'); c.lineWidth = 1;
+  c.beginPath(); c.roundRect(.5, .5, w - 1, h - 1, 18); c.stroke();
+
+  const body = v('--font'), display = v('--font-display');
+  const text = (s, x, y, font, color, { align = 'left', spacing = 0, max = 0 } = {}) => {
+    c.font = font; c.fillStyle = color; c.textAlign = align;
+    c.letterSpacing = `${spacing}px`;
+    let t = String(s);
+    if (max && c.measureText(t).width > max) {
+      const ch = [...t];
+      while (ch.length && c.measureText(ch.join('') + '…').width > max) ch.pop();
+      t = ch.join('') + '…';
+    }
+    c.fillText(t, x, y);
+    return c.measureText(t).width;
+  };
+
+  const tw = text(m.title, pad, 52, `700 26px ${display}`, v('--text'));
+  text(m.sub, pad + tw + 10, 52, `600 15px ${body}`, v('--dim'));
+  text(m.brand, w - pad, 52, `700 20px ${body}`, v('--accent'), { align: 'right', spacing: 1 });
+
+  const colW = (w - pad * 2 + 22) / 3;
+  m.stats.forEach(([l, val, s], i) => {
+    const x = pad + (i % 3) * colW, y = gridY + Math.floor(i / 3) * statH, max = colW - 22;
+    text(l.toUpperCase(), x, y + 10, `600 10.5px ${body}`, v('--muted'), { spacing: 1, max });
+    text(val, x, y + 37, `700 24px ${display}`, v('--text'), { max });
+    if (s) text(s, x, y + 55, `400 12px ${body}`, v('--dim'), { max });
+  });
+
+  if (m.top.length) {
+    c.strokeStyle = v('--grid');
+    c.beginPath(); c.moveTo(pad, topY + .5); c.lineTo(w - pad, topY + .5); c.stroke();
+    m.top.forEach(([name, time], i) => {
+      const y = topY + 26 + i * rowH;
+      text(i + 1, pad, y, `700 13px ${body}`, v('--muted'));
+      const timeW = text(time, w - pad, y, `600 13px ${body}`, v('--dim'), { align: 'right' });
+      text(name, pad + 26, y, `400 13px ${body}`, v('--text'), { max: w - pad * 2 - 26 - timeW - 16 });
+    });
+  }
+  return canvas;
+}
+
+async function saveWrappedImage() {
+  const btn = document.getElementById('wr-save-btn'), note = document.getElementById('wr-save-note');
+  if (!wrData || btn.disabled) return;
+  btn.disabled = true;
+  note.textContent = '';
+  let r;
+  try {
+    r = await window.pywebview.api.save_wrapped_image(wrData.period, drawWrappedCard(wrData).toDataURL('image/png'));
+  } catch (e) { r = { ok: false, error: String(e) }; }
+  btn.disabled = false;
+  if (r && r.cancelled) return;
+  note.textContent = r && r.ok ? `Saved to ${r.path}` : ((r && r.error) || 'Could not save the image.');
 }
 
 async function openWrapped(period) {

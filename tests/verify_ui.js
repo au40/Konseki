@@ -121,6 +121,7 @@ const PROBE = `
   get detailMetric() { return detailMetric; }, set detailMetric(v) { detailMetric = v; },
   set detailCumulative(v) { detailCumulative = v; },
   sortByManualOrder, orderAfterMove, orderAfterMerge, mediaDropTargetAt,
+  isoShiftDay, dayTotalsHTML, makeSessionRow, wrCardModel, buildWrappedSlides,
 };`;
 
 try {
@@ -753,6 +754,26 @@ check('an activity leads the name', nm({ activity: 'Reading' }).startsWith('Read
 check('chars say chars', nm({ metric: 'chars_read', amount: 20000 }).startsWith('20.0k chars/day'), true);
 check('no amount, no name', nm({ amount: null }), '');
 
+console.log('\n--- goal dialog: finish a title ---');
+const ts = o => ({ kind: 'title', period: 'daily', metric: 'chars_read', activity: null, title: 'T',
+                   titleName: '硝子の街', start: '2026-12-22', deadline: '2026-12-31', amount: 100000, ...o });
+const tb = { baseline: 40000, lifetime: 45000, length: 100000, completed: false };
+check('splits what was left at the start, today included', P.goalFormSummary(ts(), tb).html,
+      '<b>45.0k</b> of <b>100.0k</b> characters read · <b>6.0k</b>/day over 10 days');
+check('with no deadline it still says where you are', P.goalFormSummary(ts({ deadline: '' }), tb).html,
+      '<b>45.0k</b> of <b>100.0k</b> characters read · Pick a deadline to see how it splits');
+check('no title picked asks for one', P.goalFormSummary(ts({ title: '' }), null).html.startsWith('Pick a title'), true);
+check('nothing to pick says what a title needs',
+      P.goalFormSummary(ts({ title: '', noTitles: true }), null).html.includes('known length'), true);
+check('a finished title says so', P.goalFormSummary(ts(), { ...tb, completed: true, lifetime: 92000 }).html,
+      'Finished — <b>92.0k</b> characters read');
+check('names itself after the title', P.goalAutoName(ts()), 'Finish 硝子の街 by Dec 31');
+check('no title, no name', P.goalAutoName(ts({ title: '' })), '');
+check('its total is length minus the baseline', P.goalWindowTotal('title', null, 100000, 10, 40000), 60000);
+check('no other kind converts into a title', P.goalAmountFromTotal('title', 'daily', 60000, 10, 40000), null);
+const titleF = P.goalFormFromGoal({ ...paceG, chunk_period: 'title', title: 'T', metric: 'chars_read' });
+check('a title goal opens as one, with no number', `${titleF.kind} ${titleF.amount}`, 'title null');
+
 console.log('\n--- goal days-banked chip ---');
 // banked_days / banked_amount come from db.py; the chip only words them.
 const tg = { metric: 'time_seconds' };
@@ -1176,6 +1197,40 @@ P.detailMetric = 'percent'; P.detailCumulative = false;
 P.renderDetailMetricChart('ser');
 check('a series with no lengths hides the button', pctBtn.style.display, 'none');
 check('and falls back to Time', P.detailMetric, 'time');
+
+// --- day view ----------------------------------------------------------------
+console.log('\n--- day view ---');
+check('a day back crosses a month',          P.isoShiftDay('2026-03-01', -1), '2026-02-28');
+check('a day on crosses a year',             P.isoShiftDay('2026-12-31', 1),  '2027-01-01');
+check('the spring clock change is one day',  P.isoShiftDay('2026-03-08', 1),  '2026-03-09');
+check('the autumn clock change is one day',  P.isoShiftDay('2026-11-01', 1),  '2026-11-02');
+check('a figure the day has none of is left out',
+  P.dayTotalsHTML({ secs: 5400, chars: 0, cph: 0, cards: 0 }), '<span><b>1h 30m</b>total</span>');
+
+// --- the Wrapped card and its saved picture share one model ------------------
+console.log('\n--- Wrapped card ---');
+const wrBase = {
+  kind: 'year', period: '2026', in_progress: true, through: '2026-12-21',
+  secs: 36000, chars: 120000, cph: 12000, active_days: 5, elapsed_days: 10,
+  streak: { days: 1, start: '2026-02-03', end: '2026-02-03' },
+  best_day: { date: '2026-02-03', secs: 7200 }, best_month: { key: '2026-02', secs: 20000 },
+  best_week: null, prev: { has_data: false, period: '2025', secs: 0, chars: 0 },
+  top_titles: ['<A>', 'B', 'C', 'D'].map((t, i) => ({ display_title: t, secs: 3600 * (4 - i), chars: 0, days: 1, cph: 0, volumes: 0 })),
+  title_count: 4, new_titles: 0, finished: [], activity: [], milestones: [], days: {}, speed: null,
+  buckets: [], weekdays: [], cards: 0, notes: 0,
+};
+const wm = P.wrCardModel(wrBase);
+check('six figures',                 wm.stats.length, 6);
+check('active days carry the share', wm.stats[2].join('|'), 'Active days|5|of 10 · 50.0%');
+check('one-day streak is singular',  wm.stats[3].join('|'), 'Longest streak|1 day|Feb 3');
+check('only the top three titles',   wm.top.map(t => t[0]).join(' '), '<A> B C');
+const wrMonth = P.wrCardModel({ ...wrBase, kind: 'month', period: '2026-02', in_progress: false, new_titles: 2 });
+check('a month swaps in its titles', wrMonth.stats[5].join('|'), 'Titles|4|2 new');
+check('and drops "so far"',          wrMonth.sub, 'in Japanese');
+const wrLast = P.buildWrappedSlides(wrBase).pop().html;
+check('the slide shows every figure in the model',
+  wm.stats.every(([l, v, s]) => wrLast.includes(`<div class="l">${l}</div><div class="v">${v}</div>`) && wrLast.includes(s)), true);
+check('titles are escaped on the slide', wrLast.includes('<span>&lt;A&gt;</span>'), true);
 
 console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -55,6 +55,7 @@ from db import (
     get_extra_stats, get_range_extra_stats,
     get_wrapped, get_wrapped_periods,
     db_get_goal_progress, db_get_goal_burnup, db_goal_milestone_basis,
+    db_goal_title_basis, db_goal_titles,
     db_add_goal, db_update_goal, db_delete_goal, db_finish_goal,
     db_get_custom_categories, db_add_custom_category, db_delete_custom_category,
     db_get_dev_notes, db_add_dev_note, db_delete_dev_note, db_set_dev_note_importance,
@@ -249,6 +250,23 @@ class Api:
 
     # ── History ───────────────────────────────────────────────────────────────
     def get_history(self):
+        return self._session_rows(get_recent_sessions(30))
+
+    def get_day(self, day):
+        """Everything on one display date — a clicked heatmap square."""
+        try:
+            day = date.fromisoformat(str(day)).isoformat()
+        except ValueError:
+            return {"ok": False, "error": f"Not a date: {day}"}
+        totals  = db.get_day_totals(day)
+        untimed = totals.pop("untimed_ids")
+        rows    = self._session_rows(get_recent_sessions(on_date=day))
+        for r in rows:
+            r["time_counted"] = r["id"] not in untimed
+        return {"ok": True, "date": day, **totals, "sessions": rows}
+
+    @staticmethod
+    def _session_rows(rows):
         aliases = _get_aliases()
         chars_excl = get_chars_excluded_titles()
         manual  = get_manual_time_adjusts_all()   # {(date, game_id): secs_delta}
@@ -261,7 +279,7 @@ class Api:
              "game_id": r[8], "session_date": r[1], "cards": r[9],
              "chars_counted": r[3] not in chars_excl,
              "adjust_secs": (manual.get((r[1], r[8]), 0) if r[0] is not None else 0)}
-            for r in get_recent_sessions(30)
+            for r in rows
         ]
 
     # ── Stats ─────────────────────────────────────────────────────────────────
@@ -347,6 +365,31 @@ class Api:
             return get_wrapped(period)
         except ValueError as e:
             return {"ok": False, "error": str(e)}
+
+    def save_wrapped_image(self, period, data_url):
+        """Ask where to put the Wrapped card's PNG and write it there."""
+        try:
+            png = base64.b64decode(str(data_url).partition(",")[2], validate=True)
+        except ValueError:
+            png = b""
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            return {"ok": False, "error": "Could not draw the image."}
+        try:
+            picked = self._window.create_file_dialog(
+                webview.FileDialog.SAVE,
+                save_filename=f"Konseki Wrapped {period}.png",
+                file_types=('PNG image (*.png)',)
+            )
+            if not picked:
+                return {"ok": False, "cancelled": True}
+            path = Path(picked if isinstance(picked, str) else picked[0])
+            if path.suffix.lower() != ".png":
+                path = path.with_name(path.name + ".png")
+            path.write_bytes(png)
+        except Exception as e:
+            print(f"[wrapped] could not save image: {e}")
+            return {"ok": False, "error": f"Could not save the image: {e}"}
+        return {"ok": True, "path": str(path)}
 
     def get_extra_stats(self):
         return get_extra_stats()
@@ -453,23 +496,33 @@ class Api:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
+    def get_goal_titles(self):
+        # The "Finish a title" picker.
+        return db_goal_titles()
+
+    def get_goal_title_basis(self, title, start_date=None):
+        try:
+            return {"ok": True, **db_goal_title_basis(title, start_date)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
     def add_goal(self, label, metric, target, deadline, chunk_period="daily", activity_type=None, track_chars=False, start_date=None,
-                 raise_cap_days=None):
+                 raise_cap_days=None, title=None):
         try:
             db_add_goal(label, metric, float(target), deadline, chunk_period, activity_type, track_chars, start_date,
-                        raise_cap_days)
+                        raise_cap_days, title)
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
     def update_goal(self, goal_id, label, target, deadline, activity_type=None, track_chars=False, start_date=None,
-                    raise_cap_days=None, metric=None, chunk_period=None):
+                    raise_cap_days=None, metric=None, chunk_period=None, title=None):
         # The edit form always sends the cap field, so None here means the
         # user cleared it (auto-raise off), not "leave it alone". metric /
         # chunk_period None keep the goal's own (the form sends both).
         try:
             db_update_goal(goal_id, label, float(target), deadline, activity_type, track_chars, start_date,
-                           raise_cap_days, metric=metric, chunk_period=chunk_period)
+                           raise_cap_days, metric=metric, chunk_period=chunk_period, title=title)
             return {"ok": True}
         except Exception as e:
             return {"ok": False, "error": str(e)}

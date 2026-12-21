@@ -123,6 +123,10 @@ def init_db():
         con.execute("ALTER TABLE goals ADD COLUMN raise_cap_days REAL")
     if "raise_cap_from" not in goal_cols:
         con.execute("ALTER TABLE goals ADD COLUMN raise_cap_from TEXT")
+    # The one title a "finish this by" goal (chunk_period='title') is about;
+    # NULL on every other kind.
+    if "title" not in goal_cols:
+        con.execute("ALTER TABLE goals ADD COLUMN title TEXT")
 
     # GSM game metadata table — stores cover images, descriptions, genres etc.
     con.execute("""
@@ -1406,24 +1410,40 @@ def get_prev_range_speed_basis(n):
     return (tot_c, tot_s)
 
 
-def get_recent_sessions(limit=30):
+def get_recent_sessions(limit=30, on_date=None):
+    """History's rows, newest first — or, with `on_date`, everything on that one
+    display date (the day view; `limit` is ignored).
+
+    The day view also keeps time_excluded rows, with their time zeroed: a day of
+    chars-only history has real characters on it and would otherwise open empty.
+    History goes on dropping them."""
     # Mirrors get_today_stats attribution handling, but generalized across every date
     # in the history window: deduct outgoing attributions from the first GSM row on
     # each date, drop fully-zeroed rows, and synthesize phantom rows for incoming
     # attributions. Over-fetch raw to absorb drops before slicing to `limit`.
-    raw = _q("""
-        SELECT id,session_date,source,title,activity_type,chars_read,lines_read,time_seconds,game_id,
-               COALESCE(cards_done,0)
-        FROM sessions WHERE (time_excluded IS NULL OR time_excluded=0)
-        ORDER BY session_date DESC,ingested_at DESC LIMIT ?
-    """, limit * 2)
-    if not raw:
-        return []
+    if on_date:
+        raw = _q("""
+            SELECT id,session_date,source,title,activity_type,chars_read,lines_read,
+                   CASE WHEN time_excluded=1 THEN 0 ELSE time_seconds END,game_id,
+                   COALESCE(cards_done,0)
+            FROM sessions WHERE session_date=? ORDER BY ingested_at DESC
+        """, on_date)
+    else:
+        raw = _q("""
+            SELECT id,session_date,source,title,activity_type,chars_read,lines_read,time_seconds,game_id,
+                   COALESCE(cards_done,0)
+            FROM sessions WHERE (time_excluded IS NULL OR time_excluded=0)
+            ORDER BY session_date DESC,ingested_at DESC LIMIT ?
+        """, limit * 2)
+        if not raw:
+            return []
 
     by_date = {}
     for r in raw:
         by_date.setdefault(r[1], []).append(r)
-    dates = list(by_date.keys())
+    # A requested day counts even with no rows of its own: everything on it may
+    # have been rolled in from the next calendar date.
+    dates = [on_date] if on_date else list(by_date.keys())
     placeholders = ",".join("?" * len(dates))
 
     out_rows = _q(
@@ -1448,7 +1468,8 @@ def get_recent_sessions(limit=30):
     for rd, sd, gid, ch, sec in in_rows:
         in_by_date.setdefault(rd, []).append((sd, gid, ch, sec))
 
-    all_dates = sorted(set(by_date.keys()) | set(in_by_date.keys()), reverse=True)
+    all_dates = [on_date] if on_date else \
+        sorted(set(by_date.keys()) | set(in_by_date.keys()), reverse=True)
     manual = get_manual_time_adjusts_all()   # {(date, game_id): secs_delta}
 
     result = []
@@ -1506,7 +1527,24 @@ def get_recent_sessions(limit=30):
 
         result.extend(day_rows)
 
-    return result[:limit]
+    return result if on_date else result[:limit]
+
+
+def get_day_totals(d):
+    """One display date's headline figures for the day view, each read off the
+    map its counterpart elsewhere uses — time and characters from the Stats
+    page's day totals, chars/hour from the speed basis — so opening a heatmap
+    square can't show a different day than the square did. `untimed_ids` are the
+    day's rows whose time is held out of every total."""
+    chars, secs = _adjusted_day_totals(d, d).get(d, (0, 0))
+    return {
+        "chars":       chars,
+        "secs":        secs,
+        "cph":         _basis_cph({d: get_daily_reading_speed_basis(None).get(d, (0, 0))}),
+        "cards":       get_daily_cards(None).get(d, 0),
+        "untimed_ids": {r[0] for r in _q(
+            "SELECT id FROM sessions WHERE session_date=? AND time_excluded=1", d)},
+    }
 
 def get_daily_time_series(days):
     if days is None:
@@ -2983,14 +3021,14 @@ def db_finish_goal(goal_id):
 def db_get_goals():
     rows = _q(
         "SELECT id,label,metric,target_value,deadline,chunk_period,activity_type,start_date,user_finished,track_chars,"
-        "raise_cap_days,raise_cap_from "
+        "raise_cap_days,raise_cap_from,title "
         "FROM goals ORDER BY deadline"
     )
     return [
         {"id": r[0], "label": r[1], "metric": r[2], "target": r[3],
          "deadline": r[4], "chunk_period": r[5], "activity_type": r[6], "start_date": r[7],
          "user_finished": bool(r[8]), "track_chars": bool(r[9]),
-         "raise_cap_days": r[10], "raise_cap_from": r[11]}
+         "raise_cap_days": r[10], "raise_cap_from": r[11], "title": r[12]}
         for r in rows
     ]
 
@@ -3017,10 +3055,11 @@ def _valid_goal_start(start_date, deadline):
 
 # How the goal form's number was entered. daily/weekly/monthly are a pace the
 # form multiplied out to the stored total; 'none' is a total typed directly;
-# 'milestone' is a lifetime total (see _goal_milestone_split). Only 'milestone'
-# changes what target_value means — the card's Daily/Weekly/Monthly view is the
-# page's own switch, not this.
-GOAL_CHUNK_PERIODS = {"daily", "weekly", "monthly", "none", "milestone"}
+# 'milestone' is a lifetime total (see _goal_milestone_split); 'title' is one
+# title to finish, whose length sets the target (see _goal_title_split). Only
+# those two change what target_value means — the card's Daily/Weekly/Monthly
+# view is the page's own switch, not this.
+GOAL_CHUNK_PERIODS = {"daily", "weekly", "monthly", "none", "milestone", "title"}
 
 def _check_milestone_ahead(metric, activity_type, target):
     """A milestone you've already passed would open as complete, with no plan
@@ -3029,8 +3068,29 @@ def _check_milestone_ahead(metric, activity_type, target):
     if float(target) <= basis["lifetime"]:
         raise ValueError("Your lifetime total is already past that milestone")
 
+def _check_title_goal(title):
+    """The length a title goal is set from, or a reason there can't be one."""
+    if not title:
+        raise ValueError("Pick a title")
+    basis = db_goal_title_basis(title)
+    if basis["completed"]:
+        raise ValueError("You've already finished that title")
+    if basis["length"] <= 0:
+        raise ValueError("That title has no length yet. Add one on its page first")
+    if basis["lifetime"] >= basis["length"]:
+        raise ValueError("You've already read that title's full length")
+    return basis["length"]
+
 def db_add_goal(label, metric, target, deadline, chunk_period="daily", activity_type=None, track_chars=False, start_date=None,
-                raise_cap_days=None):
+                raise_cap_days=None, title=None):
+    """For chunk_period='title' only `title`, the dates and the label are the
+    caller's: it always counts that title's characters toward its length, with
+    no activity filter and no auto-raise (a book doesn't get longer)."""
+    if chunk_period == "title":
+        target = _check_title_goal(title)
+        metric, activity_type, track_chars, raise_cap_days = "chars_read", None, False, None
+    else:
+        title = None
     if metric not in SAFE_METRICS:
         raise ValueError(f"Invalid metric: {metric}")
     if chunk_period not in GOAL_CHUNK_PERIODS:
@@ -3043,12 +3103,12 @@ def db_add_goal(label, metric, target, deadline, chunk_period="daily", activity_
     con.execute(
         "INSERT INTO goals "
         "(label,metric,target_value,deadline,chunk_period,activity_type,start_date,created_at,track_chars,"
-        "raise_cap_days,raise_cap_from) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "raise_cap_days,raise_cap_from,title) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (label, metric, float(target), deadline, chunk_period,
          activity_type or None, start, datetime.now().isoformat(),
          1 if track_chars else 0,
-         cap, get_today() if cap is not None else None)
+         cap, get_today() if cap is not None else None, title)
     )
     con.commit()
     con.close()
@@ -3056,7 +3116,7 @@ def db_add_goal(label, metric, target, deadline, chunk_period="daily", activity_
 _KEEP = object()
 
 def db_update_goal(goal_id, label, target, deadline, activity_type, track_chars=False, start_date=None,
-                   raise_cap_days=_KEEP, metric=None, chunk_period=None):
+                   raise_cap_days=_KEEP, metric=None, chunk_period=None, title=None):
     """`raise_cap_days` left out keeps the goal's auto-raise as it is; None
     switches it off. Switching it on stamps today as `raise_cap_from`; changing
     the cap while it's on keeps the stamp, so the new cap re-derives over the
@@ -3068,17 +3128,27 @@ def db_update_goal(goal_id, label, target, deadline, activity_type, track_chars=
     ends up as (a total, or a lifetime total for a milestone); converting the
     number is the form's job. A goal that becomes a milestone, or whose
     milestone changes, is refused if your lifetime total is already past it,
-    as on add — editing only the name of a milestone you've since passed isn't."""
+    as on add — editing only the name of a milestone you've since passed isn't.
+
+    A title goal works the same way: `title` left out keeps its own, and only
+    a goal that becomes one, or moves to another title, is checked. Turning it
+    into any other kind drops the title."""
     con = sqlite3.connect(DB_PATH)
     row = con.execute(
-        "SELECT metric, chunk_period, target_value, activity_type, raise_cap_days, raise_cap_from "
+        "SELECT metric, chunk_period, target_value, activity_type, raise_cap_days, raise_cap_from, title "
         "FROM goals WHERE id=?", (int(goal_id),)).fetchone()
     con.close()
     if not row:
         raise ValueError("That goal no longer exists")
-    old_metric, old_kind, old_target, old_act, old_cap, old_cap_from = row
+    old_metric, old_kind, old_target, old_act, old_cap, old_cap_from, old_title = row
     new_metric = metric or old_metric
     new_kind   = chunk_period or old_kind
+    new_title  = None
+    if new_kind == "title":
+        new_title = title or old_title
+        target = (_check_title_goal(new_title) if new_title != old_title
+                  else _title_length(new_title) or old_target)
+        new_metric, activity_type, track_chars, raise_cap_days = "chars_read", None, False, None
     if new_metric not in SAFE_METRICS:
         raise ValueError(f"Invalid metric: {new_metric}")
     if new_kind not in GOAL_CHUNK_PERIODS:
@@ -3090,9 +3160,9 @@ def db_update_goal(goal_id, label, target, deadline, activity_type, track_chars=
 
     # Characters ride along only on a time goal (the card shows them whenever
     # the flag is set), so a time goal turned into a chars goal drops it.
-    sets   = "label=?, target_value=?, deadline=?, activity_type=?, track_chars=?, metric=?, chunk_period=?"
+    sets   = "label=?, target_value=?, deadline=?, activity_type=?, track_chars=?, metric=?, chunk_period=?, title=?"
     params = [label, float(target), deadline, activity_type or None,
-              1 if track_chars and new_metric == "time_seconds" else 0, new_metric, new_kind]
+              1 if track_chars and new_metric == "time_seconds" else 0, new_metric, new_kind, new_title]
     if start_date:
         sets += ", start_date=?"
         params.append(_valid_goal_start(start_date, deadline))
@@ -3134,6 +3204,41 @@ def _goal_metric_expr(metric):
     return metric
 
 
+def _goal_expr(g):
+    """What a goal sums. A title goal is a per-title figure, so it counts the
+    title's characters in full even when they're withheld from global totals
+    (media_chars_excluded, rule 2 in CLAUDE.md)."""
+    return "chars_read" if g.get("title") else _goal_metric_expr(g["metric"])
+
+
+def _goal_only(g):
+    """Which rows a goal counts, dates aside: (where clauses, params)."""
+    if g.get("title"):
+        return ["title=?"], [g["title"]]
+    if g.get("activity_type"):
+        return ["activity_type=?"], [g["activity_type"]]
+    return [], []
+
+
+def _goal_adjustments(g):
+    """The per-day overlay for a goal: the whole day's net, or for a title goal
+    just that title's rollover displacements, matched to its own rows the way
+    _compute_title_core matches them. Chars only — a title goal counts nothing
+    else, and the manual time overlay never touches them."""
+    if not g.get("title"):
+        return get_gsm_day_adjustments()
+    adj = {}
+    for rd, sd, ch in _q(
+        "SELECT a.rollover_date, a.source_date, a.chars FROM gsm_rollover_attributions a "
+        "WHERE a.rollover_date<>a.source_date AND EXISTS (SELECT 1 FROM sessions s "
+        "WHERE s.title=? AND s.source='gsm' AND s.game_id=a.game_id AND s.session_date=a.source_date)",
+        g["title"]
+    ):
+        adj[rd] = (adj.get(rd, (0,))[0] + ch, 0, 0)
+        adj[sd] = (adj.get(sd, (0,))[0] - ch, 0, 0)
+    return adj
+
+
 # ── Milestones ────────────────────────────────────────────────────────────────
 # A milestone is a goal whose target is a lifetime total — "2,000h by the end of
 # 2027" — stored as chunk_period='milestone' with target_value = that total. It
@@ -3158,12 +3263,10 @@ def _goal_lifetime_before(g, before_d, adj=None):
     `before_d` is exclusive. Passing tomorrow gives the lifetime total to date,
     bounded at logical today the way window_bounds bounds every other figure,
     so GSM's rollover-window rows at a future calendar date can't leak in."""
-    where  = ["session_date < ?"]
-    params = [before_d.isoformat()]
-    if g.get("activity_type"):
-        where.append("activity_type=?")
-        params.append(g["activity_type"])
-    sql = (f"SELECT COALESCE(SUM({_goal_metric_expr(g['metric'])}),0) FROM sessions "
+    only_where, only_params = _goal_only(g)
+    where  = ["session_date < ?"] + only_where
+    params = [before_d.isoformat()] + only_params
+    sql = (f"SELECT COALESCE(SUM({_goal_expr(g)}),0) FROM sessions "
            f"WHERE {' AND '.join(where)}")
     total = (_q1(sql, *params) or (0,))[0] or 0.0
 
@@ -3174,7 +3277,7 @@ def _goal_lifetime_before(g, before_d, adj=None):
     idx = {"chars_read": 0, "time_seconds": 1, "cards_mined": 2}.get(g["metric"])
     if apply_attr and idx is not None:
         if adj is None:
-            adj = get_gsm_day_adjustments()
+            adj = _goal_adjustments(g)
         bound = before_d.isoformat()
         total += sum(v[idx] for d, v in adj.items() if d < bound)
     return max(0.0, total)
@@ -3188,6 +3291,72 @@ def _goal_milestone_split(g, start_d, adj=None):
         return g, 0.0
     baseline = _goal_lifetime_before(g, start_d, adj)
     return {**g, "target": max(0.0, g["target"] - baseline)}, baseline
+
+
+# ── Title goals ───────────────────────────────────────────────────────────────
+# "Finish this by": chunk_period='title' with `title` set. The lifetime
+# milestone's split, narrowed to one title — the milestone is the title's
+# length, the baseline is what you'd read of it before the start date — so it
+# too runs as a regular goal and the pacing below never knows the difference.
+
+def _title_length(title):
+    """A title's length in characters, 0 if unknown. The user's own total wins
+    over GSM's, as on the media page and the Shelf."""
+    row = _q1("SELECT char_count FROM media_char_counts WHERE title=?", title)
+    if not (row and row[0]):
+        row = _q1("SELECT MAX(char_count) FROM gsm_games WHERE game_name=?", title)
+    return int((row and row[0]) or 0)
+
+
+def _goal_title_split(g, start_d, adj=None):
+    """(goal, baseline, info) for a title goal: the regular goal it runs as, and
+    the title's own figures for the card.
+
+    The length is looked up on every read, so correcting it moves the target.
+    Once the title is marked Completed its length is what was actually read —
+    the same rule that fills its progress bar — which is what makes marking it
+    complete finish the goal even when the listed length was a bit off. The
+    stored target only stands in if the length has since been removed."""
+    baseline = _goal_lifetime_before(g, start_d, adj)
+    read     = _goal_lifetime_before(g, get_today_date() + timedelta(days=1), adj)
+    done     = bool(_q1("SELECT 1 FROM media_completions WHERE title=?", g["title"]))
+    length   = read if done else float(_title_length(g["title"]) or g["target"])
+    info = {"title_display":   _get_aliases().get(g["title"], g["title"]),
+            "title_length":    length,
+            "title_read":      read,
+            "title_completed": done}
+    return {**g, "target": max(0.0, length - baseline)}, baseline, info
+
+
+def db_goal_title_basis(title, start_date=None):
+    """The goal form's figures for one title: its `length`, `lifetime` (read so
+    far, through logical today) and `baseline` (read before the start date)."""
+    try:
+        start_d = datetime.strptime((start_date or "").strip(), "%Y-%m-%d").date()
+    except ValueError:
+        start_d = get_today_date()
+    g = {"title": title, "metric": "chars_read", "target": 0}
+    _, baseline, info = _goal_title_split(g, start_d)
+    return {"baseline": baseline, "lifetime": info["title_read"],
+            "length": info["title_length"], "completed": info["title_completed"],
+            "start_date": start_d.isoformat()}
+
+
+def db_goal_titles():
+    """Titles a goal can be set to finish: a known length, not all read yet and
+    not marked Completed. Latest read first."""
+    rows = [m for m in get_media_stats()
+            if m["length"] > m["total_chars"] and m["status"] != "completed"]
+    rows.sort(key=lambda m: m["last_date"] or "", reverse=True)
+    return [{"title": m["title"], "display_title": m["display_title"],
+             "length": m["length"], "read": m["total_chars"]} for m in rows]
+
+
+def _goal_window(g, start_d, adj=None):
+    """(goal, baseline, title info) — any goal as the regular goal it runs as."""
+    if g.get("chunk_period") == "title":
+        return _goal_title_split(g, start_d, adj)
+    return (*_goal_milestone_split(g, start_d, adj), None)
 
 
 def db_goal_milestone_basis(metric, activity_type=None, start_date=None):
@@ -3214,11 +3383,14 @@ def db_get_goal_progress():
     results   = []
     today_str = get_today()
     today_d   = get_today_date()
-    adj       = get_gsm_day_adjustments()
+    all_adj   = get_gsm_day_adjustments()
 
     for g in goals:
         if g["metric"] not in SAFE_METRICS:
             continue
+        # What this goal counts: every row, one activity's, or one title's.
+        only_where, only_params = _goal_only(g)
+        adj = _goal_adjustments(g) if g["title"] else all_adj
 
         try:
             deadline_d = datetime.strptime(g["deadline"], "%Y-%m-%d").date()
@@ -3229,10 +3401,10 @@ def db_get_goal_progress():
         except Exception:
             start_d = today_d
 
-        # A milestone runs from here on as the regular goal it splits into (see
-        # _goal_milestone_split); `milestone` keeps the user's lifetime number.
+        # A milestone or a title runs from here on as the regular goal it splits
+        # into (_goal_window); `milestone` keeps the user's lifetime number.
         milestone = g["target"] if g["chunk_period"] == "milestone" else None
-        g, baseline = _goal_milestone_split(g, start_d, adj)
+        g, baseline, title_info = _goal_window(g, start_d, adj)
 
         # For past-deadline goals, don't count sessions recorded after the deadline
         count_up_to = min(today_str, g["deadline"])
@@ -3260,13 +3432,10 @@ def db_get_goal_progress():
 
         # Same basis as every other global figure: a chars goal skips titles
         # marked unrepresentative, a time goal skips time_excluded rows.
-        metric_expr = _goal_metric_expr(g["metric"])
+        metric_expr = _goal_expr(g)
 
-        where_parts = ["session_date >= ?", "session_date <= ?"]
-        params      = [g["start_date"], count_up_to]
-        if g["activity_type"]:
-            where_parts.append("activity_type=?")
-            params.append(g["activity_type"])
+        where_parts = ["session_date >= ?", "session_date <= ?"] + only_where
+        params      = [g["start_date"], count_up_to] + only_params
 
         sql       = f"SELECT COALESCE(SUM({metric_expr}),0) FROM sessions WHERE {' AND '.join(where_parts)}"
         completed = (_q1(sql, *params) or (0,))[0] or 0.0
@@ -3274,8 +3443,8 @@ def db_get_goal_progress():
         if start_d <= count_up_to_d:
             completed = max(0.0, completed + _sum_adj(start_d, count_up_to_d))
 
-        today_where  = ["session_date=?"] + (["activity_type=?"] if g["activity_type"] else [])
-        today_params = [today_str] + ([g["activity_type"]] if g["activity_type"] else [])
+        today_where  = ["session_date=?"] + only_where
+        today_params = [today_str] + only_params
         today_sql    = f"SELECT COALESCE(SUM({metric_expr}),0) FROM sessions WHERE {' AND '.join(today_where)}"
         today_completed = (_q1(today_sql, *today_params) or (0,))[0] or 0.0
 
@@ -3295,8 +3464,8 @@ def db_get_goal_progress():
         week_sum_end_d   = min(week_end_d, today_d)
         week_start_str   = week_start_d.strftime("%Y-%m-%d")
         week_sum_end_str = week_sum_end_d.strftime("%Y-%m-%d")
-        week_where       = ["session_date>=?", "session_date<=?"] + (["activity_type=?"] if g["activity_type"] else [])
-        week_params      = [week_start_str, week_sum_end_str] + ([g["activity_type"]] if g["activity_type"] else [])
+        week_where       = ["session_date>=?", "session_date<=?"] + only_where
+        week_params      = [week_start_str, week_sum_end_str] + only_params
         week_sql         = f"SELECT COALESCE(SUM({metric_expr}),0) FROM sessions WHERE {' AND '.join(week_where)}"
         week_completed   = (_q1(week_sql, *week_params) or (0,))[0] or 0.0
 
@@ -3313,8 +3482,8 @@ def db_get_goal_progress():
         month_sum_end_d   = min(month_end_d, today_d)
         month_start_str   = month_start_d.strftime("%Y-%m-%d")
         month_sum_end_str = month_sum_end_d.strftime("%Y-%m-%d")
-        month_where       = ["session_date>=?", "session_date<=?"] + (["activity_type=?"] if g["activity_type"] else [])
-        month_params      = [month_start_str, month_sum_end_str] + ([g["activity_type"]] if g["activity_type"] else [])
+        month_where       = ["session_date>=?", "session_date<=?"] + only_where
+        month_params      = [month_start_str, month_sum_end_str] + only_params
         month_sql         = f"SELECT COALESCE(SUM({metric_expr}),0) FROM sessions WHERE {' AND '.join(month_where)}"
         month_completed   = (_q1(month_sql, *month_params) or (0,))[0] or 0.0
 
@@ -3387,6 +3556,9 @@ def db_get_goal_progress():
         # Unclamped so overshoot (>100%) is visible in the displayed number;
         # the UI clamps the bar fill width separately to keep it inside the track.
         pct       = round(completed / target * 100, 1) if target > 0 else 0.0
+        # Nothing left of the title when the goal started: done, not 0%.
+        if title_info and target <= 0:
+            pct = 100.0
 
         original_chunk = None
         chunk_needed   = None
@@ -3453,6 +3625,8 @@ def db_get_goal_progress():
             # base_target; `milestone_baseline` is what it was split from.
             "milestone":          milestone,
             "milestone_baseline": baseline,
+            # Title goals only: title_display / _length / _read / _completed.
+            **(title_info or {}),
             "raised_by":       raised_by,
             "week_raise":      week_raise,
             "month_raise":     month_raise,
@@ -3503,12 +3677,10 @@ def _goal_cumulative(g, start_d, end_d, adj=None):
     dates, totals = [], []
     if end_d < start_d:
         return dates, totals
-    where  = ["session_date>=?", "session_date<=?"]
-    params = [start_d.isoformat(), end_d.isoformat()]
-    if g["activity_type"]:
-        where.append("activity_type=?")
-        params.append(g["activity_type"])
-    metric_expr = _goal_metric_expr(g["metric"])
+    only_where, only_params = _goal_only(g)
+    where  = ["session_date>=?", "session_date<=?"] + only_where
+    params = [start_d.isoformat(), end_d.isoformat()] + only_params
+    metric_expr = _goal_expr(g)
     rows = _q(
         f"SELECT session_date, COALESCE(SUM({metric_expr}),0) FROM sessions "
         f"WHERE {' AND '.join(where)} GROUP BY session_date", *params
@@ -3521,7 +3693,7 @@ def _goal_cumulative(g, start_d, end_d, adj=None):
     if not apply_attr:
         adj = {}
     elif adj is None:
-        adj = get_gsm_day_adjustments()
+        adj = _goal_adjustments(g)
 
     cum = 0.0
     cur = start_d
@@ -3607,8 +3779,8 @@ def db_get_goal_burnup(goal_id):
     except Exception:
         start_d = today_d
 
-    # A milestone plots its goal window like any other goal.
-    g, _ = _goal_milestone_split(g, start_d)
+    # A milestone or a title plots its goal window like any other goal.
+    g, _, _ = _goal_window(g, start_d)
 
     end_d = min(today_d, deadline_d)
     out   = {"id": g["id"], "label": g["label"], "metric": g["metric"],

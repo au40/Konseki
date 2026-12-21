@@ -493,6 +493,7 @@ select:focus { border-color: var(--accent); }
 .heatmap-week   { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; }
 .heatmap-cell   { width: 11px; height: 11px; border-radius: 2px; cursor: default; transition: opacity 0.1s; }
 .heatmap-cell:hover { opacity: 0.8; }
+.heatmap-cell[data-date] { cursor: pointer; }
 .heatmap-month-label { font-size: 9px; color: var(--dim); width: 11px; overflow: visible;
                        white-space: nowrap; flex-shrink: 0; }
 .heatmap-legend { display: flex; align-items: center; gap: 4px; margin-top: 6px;
@@ -1160,6 +1161,25 @@ select:focus { border-color: var(--accent); }
 }
 #confirm-message { font-size: 14px; color: var(--text); line-height: 1.5; }
 
+/* ── Day view (a clicked heatmap square) ─────────────────────────────────── */
+#day-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(0,0,0,0.55); backdrop-filter: blur(2px);
+  display: flex; align-items: center; justify-content: center;
+}
+#day-dialog {
+  width: 560px; max-width: 92vw; max-height: 82vh; padding: 20px 22px 22px;
+  display: flex; flex-direction: column;
+  box-shadow: 0 20px 60px rgb(0 0 0 / calc(0.5 * var(--shadow-k)));
+}
+.day-head { display: flex; align-items: center; gap: 6px; }
+.day-head h2 { flex: 1; margin: 0 0 0 8px; font-family: var(--font-display); font-size: 16px; font-weight: 700;
+               letter-spacing: 0; text-transform: none; color: var(--text); }
+.day-totals { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0; font-size: 12px; color: var(--dim); }
+.day-totals b { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--text);
+                margin-right: 5px; font-variant-numeric: tabular-nums; }
+#day-sessions { overflow-y: auto; min-height: 0; }
+
 /* ── Edit-log modal ──────────────────────────────────────────────────────── */
 #edit-log-overlay {
   position: fixed; inset: 0; z-index: 1000;
@@ -1190,7 +1210,7 @@ select:focus { border-color: var(--accent); }
 .goal-dlg-head h2 { margin: 0; }
 .goal-dlg-x { background: none; border: none; color: var(--dim); font-size: 16px; line-height: 1; padding: 0; cursor: pointer; }
 .goal-dlg-x:hover { color: var(--text); }
-.goal-kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+.goal-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 .goal-kind {
   text-align: left; background: transparent; color: var(--text); font-family: inherit;
   border: 1px solid var(--grid); border-radius: 10px; padding: 10px 12px; cursor: pointer;
@@ -1202,6 +1222,10 @@ select:focus { border-color: var(--accent); }
 .goal-kind-sub { display: block; font-size: 11.5px; color: var(--dim); margin-top: 2px; }
 .goal-dlg-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; }
 .goal-dlg-grid .form-group { margin-bottom: 0; }
+.goal-f-title { display: none; }
+#goal-dialog.is-title .goal-f-count, #goal-dialog.is-title .goal-dlg-opts { display: none; }
+#goal-dialog.is-title .goal-f-title { display: block; }
+#goal-dialog.is-title .goal-f-title, #goal-dialog.is-title .goal-f-name { grid-column: span 2; }
 .goal-amount-row { display: flex; gap: 6px; }
 .goal-amount-row input { flex: 1; min-width: 0; }
 .goal-amount-row select { width: 108px; flex-shrink: 0; }
@@ -1853,7 +1877,8 @@ h2 { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: u
 [data-theme="light"] #milestone-overlay, [data-theme="light"] #media-length-overlay,
 [data-theme="light"] #epub-chapters-overlay, [data-theme="light"] #confirm-overlay,
 [data-theme="light"] #edit-log-overlay, [data-theme="light"] #gsm-edit-overlay, [data-theme="light"] #goal-overlay,
-[data-theme="light"] #add-media-overlay, [data-theme="light"] #firstrun-overlay { background: rgb(20 24 32 / .28); }
+[data-theme="light"] #add-media-overlay, [data-theme="light"] #firstrun-overlay,
+[data-theme="light"] #day-overlay { background: rgb(20 24 32 / .28); }
 /* Media cards: the bottom strip stays dark in both modes, so the hours on it
    keep the dark accent; the faded cover initials need ink instead of white. */
 [data-theme="light"] .media-card-time { color: #9DB2FF; }
@@ -2027,7 +2052,9 @@ h2 { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: u
 .wr-card-top em { font-style: normal; color: var(--muted); width: 16px; font-weight: 700; }
 .wr-card-top span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wr-card-top b { color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; }
-.wr-again { margin-top: 18px; font-size: 12px; color: var(--dim); background: none; border: 0;
+.wr-card-actions { display: flex; align-items: center; gap: 18px; margin-top: 18px; }
+.wr-save-note { font-size: 12px; color: var(--dim); min-height: 18px; margin-top: 8px; overflow-wrap: anywhere; }
+.wr-again { font-size: 12px; color: var(--dim); background: none; border: 0;
             cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .wr-again:hover { color: var(--text); }
 

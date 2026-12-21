@@ -788,6 +788,28 @@ a cross-title figure goes here as a column or on the Stats page.
   rows share one scale, taken over every title so filtering never moves a dot.
 - A row with nothing in the sorted column goes last in both directions.
 
+# Day view: a clicked heatmap square
+
+`openDayView` in [ui.js](src/ui.js), Api `get_day`. Two rules:
+
+- **Rows are `get_recent_sessions(on_date=d)`**, History's own code, so the
+  attribution, phantom rows and manual overlay can't drift between the two.
+  Totals (`get_day_totals` in [db.py](src/db.py)) are read off the maps the
+  Stats page uses, never summed from the rows in JS.
+- **It keeps `time_excluded` rows, with their time zeroed**, badged "time not
+  counted". History drops them; here a day of chars-only backfill would open
+  empty while its characters sit in every total.
+
+Anything that edits or deletes a session row must call `refreshDayView()`, which
+does nothing when no day is open.
+
+# Wrapped: the closing card and its saved picture
+
+`wrCardModel` in [ui.js](src/ui.js) is the card's content; the slide and
+`drawWrappedCard` (the PNG) both draw from it. Change a figure there, not in
+either one. The picture is drawn by hand on a canvas because the web view has no
+capture call. `save_wrapped_image` in [tracker.py](src/tracker.py) writes it.
+
 # Anki review time — `source='anki'`, and the two rules it adds
 
 The Anki addon (`anki/konseki_anki/`) reads Anki's `revlog` — a complete
@@ -943,7 +965,8 @@ to the old shape fails three of its tests.
   carry it. Benign under this rule rather than surprising: a day is only ever
   suppressed *because* it already has a counted Vocabulary row, so the day still
   shows Vocabulary time — just the hand-logged row. Its cards still reach the
-  totals via `get_daily_cards`.
+  totals via `get_daily_cards`. The day view does list it, marked "time not
+  counted".
 - **A day's hand-logged figure wins even when it is wrong.** 5 minutes logged by
   hand against 60 really done keeps the 5; the rule is all-or-nothing per day
   (topping up the difference was rejected — it blends an estimate with a
@@ -1042,11 +1065,36 @@ field against the equivalent plain goal.
 - "Milestone" here is unrelated to per-title media milestones (the
   `milestones` table, `_attach_daily_milestone_split`).
 
+## Title goals (`chunk_period='title'`): "finish this by"
+
+The lifetime milestone narrowed to one title: `goals.title` is set, the
+milestone is the title's length, and it **runs as a regular goal** whose target
+is `length − read before the start` (`_goal_title_split`; `_goal_window` is the
+one entry point that turns any kind into the regular goal it runs as).
+`tests/test_goal_title.py` compares every pacing field against a plain goal.
+
+- **It's a per-title figure**, so it's on the per-title rail: raw `chars_read`,
+  counted in full even for a chars-excluded title, with only that title's own
+  rollover displacements (`_goal_adjustments`). It always counts characters, with
+  no activity filter; `db_add_goal`/`db_update_goal` force that.
+- **The length is looked up on every read** (`_title_length`, the user's over
+  GSM's), so correcting it moves the target. The stored `target_value` only
+  stands in if the length is later removed.
+- **Marking the title Completed finishes the goal**: its length becomes what was
+  actually read, the same rule that fills its progress bar. Reading done after
+  the deadline still leaves the goal overdue, worded "Finished after the
+  deadline".
+- **No auto-raise.** A title's length is fixed; raising it would ask for more
+  than there is to read.
+- Only titles with a known length, not finished, are offered (`db_goal_titles`).
+  Manga never is: it has no characters.
+
 ## The goal dialog — kind first, one window total underneath
 
 New and edit share one dialog (`openGoalDialog` in [ui.js](src/ui.js)). It asks
 the goal's **kind** first — Steady pace (`chunk_period` daily / weekly /
-monthly), Total by a date (`'none'`) or Lifetime milestone (`'milestone'`) —
+monthly), Total by a date (`'none'`), Lifetime milestone (`'milestone'`) or
+Finish a title (`'title'`) —
 and `db_update_goal` accepts `metric` and `chunk_period`, so an existing goal
 can become any other kind or count something else.
 
@@ -1056,6 +1104,8 @@ can become any other kind or count something else.
   is `amount − baseline`. Switching kind or a pace's period converts the amount
   box through T (`goalWindowTotal` / `goalAmountFromTotal`), so it stays the
   same goal. A metric change clears the box instead — hours don't convert.
+  Nothing converts *into* a title, which brings its own amount; the box is only
+  hidden, so switching back finds the number still there (`goalDlg.before`).
 - **A goal opens the way it was entered** (`goalFormFromGoal`): a pace at its
   per-period amount, a milestone at its lifetime number, always from
   `base_target`/`milestone`, never the auto-raised `target`.
