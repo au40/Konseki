@@ -121,7 +121,7 @@ const PROBE = `
   get detailMetric() { return detailMetric; }, set detailMetric(v) { detailMetric = v; },
   set detailCumulative(v) { detailCumulative = v; },
   sortByManualOrder, orderAfterMove, orderAfterMerge, mediaDropTargetAt,
-  isoShiftDay, dayTotalsHTML, makeSessionRow, wrCardModel, buildWrappedSlides,
+  isoShiftDay, dayTotalsHTML, makeSessionRow, wrCardModel, buildWrappedSlides, timelineModel,
 };`;
 
 try {
@@ -1206,6 +1206,30 @@ check('the spring clock change is one day',  P.isoShiftDay('2026-03-08', 1),  '2
 check('the autumn clock change is one day',  P.isoShiftDay('2026-11-01', 1),  '2026-11-02');
 check('a figure the day has none of is left out',
   P.dayTotalsHTML({ secs: 5400, chars: 0, cph: 0, cards: 0 }), '<span><b>1h 30m</b>total</span>');
+
+// --- library timeline --------------------------------------------------------
+console.log('\n--- library timeline ---');
+const hr = 3600;
+const tlRow = (key, days, cells) => ({ key, display_title: key, first: '', last: '', days, secs: 0, chars: 0, cells });
+const TL = P.timelineModel({ start: '2026-01-05', weeks: 10, rows: [
+  tlRow('A', 5, [[2, hr, 0], [3, 2 * hr, 0], [6, 16 * hr, 0], [8, 0, 500]]) ] }, false);
+check('the axis starts at the first shown week', TL.colDate(0), '2026-01-19');
+check('and runs to this week', TL.cols, 8);
+check('cells sit on their own weeks', TL.rows[0].cells.map(c => c.i).join(' '), '0 1 4 6');
+check('levels: under 2h, 2-5h, 15h+, and chars alone is the lowest', TL.rows[0].cells.map(c => c.level).join(' '), '0 1 4 0');
+check('gaps join what reading left apart', JSON.stringify(TL.rows[0].gaps), '[[2,4],[5,6]]');
+const many = Array.from({ length: 30 }, (_, i) => tlRow(`T${i}`, i === 3 ? 99 : i, [[i, hr, 0]]));
+const TM = P.timelineModel({ start: '2026-01-05', weeks: 40, rows: many }, false);
+check('a long library shows the 20 read on the most days', TM.rows.length + ' ' + TM.hidden, '20 10');
+check('still in start order', TM.rows.slice(0, 2).map(r => r.key).join(' '), 'T3 T11');
+check('show all shows all', P.timelineModel({ start: '2026-01-05', weeks: 40, rows: many }, true).rows.length, 30);
+// 400 weeks at 156 columns is three weeks a column, the last of them a single week.
+const TP = P.timelineModel({ start: '2019-01-07', weeks: 400, rows: [
+  tlRow('Long', 9, [[0, 6 * hr, 0], [1, 6 * hr, 0], [2, 6 * hr, 0], [399, 6 * hr, 0]]) ] }, false);
+check('long histories pool weeks', `${TP.step} ${TP.cols}`, '3 134');
+check('a pooled column is its average week, the last one included', TP.rows[0].cells.map(c => c.level).join(' '), '2 2');
+check('years label the axis', TP.ticks.every(([, l]) => /^\d{4}$/.test(l)) && TP.ticks.length >= 7, true);
+check('nothing read draws nothing', P.timelineModel({ start: null, weeks: 0, rows: [] }, false), null);
 
 // --- the Wrapped card and its saved picture share one model ------------------
 console.log('\n--- Wrapped card ---');

@@ -158,3 +158,17 @@ def test_bad_and_future_periods(seed, db):
     with pytest.raises(ValueError):
         db.get_wrapped("last year")
     assert db.get_wrapped("2999")["ok"] is False
+
+
+def test_a_titles_hours_are_its_own_and_the_total_is_not_touched(seed, db):
+    """The day's time is counted by a CSV row, so the title's is excluded from
+    totals. Its Wrapped row still shows its real hours; the headline doesn't move."""
+    seed.session("2024-03-04", secs=2 * H, source="csv", title="")
+    seed.session("2024-03-04", chars=18_000, secs=2 * H, title="Game One", game_id="g1", time_excluded=1)
+    seed.gsm("2024-03-05", chars=9_000, secs=1 * H)
+    _complete(db, "Game One")
+    w = db.get_wrapped("2024-03")
+    top = w["top_titles"][0]
+    assert (top["secs"], top["chars"], top["cph"]) == (3 * H, 27_000, 9_000)
+    assert w["finished"][0]["secs"] == 3 * H
+    assert w["secs"] == 3 * H, "CSV 2h + counted 1h, never 5h"

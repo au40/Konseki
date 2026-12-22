@@ -50,7 +50,7 @@ from db import (
     get_chars_excluded_titles,
     get_gsm_evidence_report,
     get_media_stats, get_media_shelf, get_media_titles, get_series_data,
-    get_title_streams, get_title_speed_distributions, get_activity_trend,
+    get_title_streams, get_title_speed_distributions, get_activity_trend, get_library_timeline,
     get_hour_blocks,
     get_extra_stats, get_range_extra_stats,
     get_wrapped, get_wrapped_periods,
@@ -333,11 +333,12 @@ class Api:
         }
 
     def get_showcase(self, block_hours=100):
-        """The four lifetime views on the Stats page, in one round trip."""
+        """The lifetime views on the Stats page, in one round trip."""
         return {
             # All-time by default: this sits under a "Lifetime" heading, so
             # nothing here truncates the history or hides a title you read.
             "streams":  get_title_streams(None),
+            "timeline": get_library_timeline(),
             "speeds":   get_title_speed_distributions(5, None),
             "activity": get_activity_trend(None),
             # The page's current block size, so its daily refetch keeps the

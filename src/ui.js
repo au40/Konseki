@@ -292,7 +292,7 @@ function navigate(page) {
   document.querySelectorAll('.page').forEach(el =>
     el.classList.toggle('active', el.id === `page-${page}`));
   currentPage = page;
-  loadPage(page);
+  return loadPage(page);   // resolves once the page has its data
 }
 
 async function loadPage(page) {
@@ -804,10 +804,15 @@ function mixHex(a, b, f) {
 
 function heatmapColor(secs) {
   if (!secs || secs <= 0) return HEATMAP_COLORS[0];
+  // Any reading at all floors at the ramp's first colour, so a 2-minute day
+  // still reads as distinct from an empty one.
+  return heatRamp(secs / 3600 / HEATMAP_CAP_HOURS);
+}
+
+// 0..1 along the "how much reading" ramp, past the empty shade.
+function heatRamp(f) {
   const stops = HEATMAP_COLORS.slice(1);
-  // Any reading at all floors at stops[0], so a 2-minute day still reads as
-  // distinct from an empty one.
-  const t   = Math.min(secs / 3600 / HEATMAP_CAP_HOURS, 1);
+  const t   = Math.min(Math.max(f, 0), 1);
   const pos = t * (stops.length - 1);
   const i   = Math.min(Math.floor(pos), stops.length - 2);
   return mixHex(stops[i], stops[i + 1], pos - i);
@@ -3189,6 +3194,7 @@ async function renderShowcase() {
   const d = showcaseCache || {};
   renderHourBlocksChart(d.blocks || []);
   renderStreamsChart(d.streams || { dates: [], series: [] });
+  renderLibraryTimeline(d.timeline || { start: null, weeks: 0, rows: [] });
   renderSpeedDistChart(d.speeds || []);
   renderActivityTrendChart(d.activity || []);
 }
@@ -3341,6 +3347,122 @@ function renderStreamsChart(s) {
       },
     }
   });
+}
+
+// ── Library timeline ───────────────────────────────────────────────────────
+// One row per title from its first reading day to its last, a column per week.
+// HTML rather than a canvas: the labels are buttons, and a row is mostly empty
+// track, which a canvas would redraw for nothing. The stacked area above shows
+// how much was read at once; this shows overlaps, breaks and returns.
+const TL_ROWS = 20;        // titles before "Show all"
+const TL_COLS = 156;       // columns before weeks are pooled: three years
+// Upper bound in hours a week, then the label. The last one is open-ended.
+const TL_LEVELS = [[2, 'under 2h'], [5, '2–5h'], [10, '5–10h'], [15, '10–15h'], [Infinity, '15h+']];
+let timelineAll = false;   // every title, not just the most-read TL_ROWS
+
+// Pure: which rows, on what axis, as which cells and gaps. Columns are weeks,
+// pooled evenly once there are too many to see; a pooled column's level is its
+// average week, so a long history doesn't come out darker than a short one.
+//
+// The shown titles are the ones read on the most days. Not the most hours:
+// reading logged without a time has none, and would never make the cut.
+function timelineModel(t, showAll) {
+  const picked = showAll || t.rows.length <= TL_ROWS ? t.rows
+    : (() => {
+        const top = new Set([...t.rows].sort((a, b) => b.days - a.days || b.chars - a.chars).slice(0, TL_ROWS));
+        return t.rows.filter(r => top.has(r));       // keeps start order
+      })();
+  if (!picked.length) return null;
+  const from = Math.min(...picked.map(r => r.cells[0][0]));
+  const span = t.weeks - from;
+  const step = Math.max(1, Math.ceil(span / TL_COLS));
+  const cols = Math.ceil(span / step);
+  const colDate = i => isoShiftDay(t.start, (from + i * step) * 7);
+  const rows = picked.map(r => {
+    const by = new Map();
+    r.cells.forEach(([w, secs, chars]) => {
+      const i = Math.floor((w - from) / step), c = by.get(i) || { i, secs: 0, chars: 0 };
+      c.secs += secs; c.chars += chars;
+      by.set(i, c);
+    });
+    const cells = [...by.values()].map(c => {
+      const h = c.secs / 3600 / Math.min(step, span - c.i * step);
+      return { ...c, level: TL_LEVELS.findIndex(([max]) => h < max) };
+    });
+    const gaps = [];
+    cells.forEach((c, k) => { if (k && c.i > cells[k - 1].i + 1) gaps.push([cells[k - 1].i + 1, c.i]); });
+    return { ...r, cells, gaps };
+  });
+
+  // Month labels where the month turns, thinned to about a dozen; January
+  // carries the year. Past three years or so it's the years alone.
+  const turns = [];
+  for (let i = 0, prev = null; i < cols; i++) {
+    const ym = colDate(i).slice(0, 7);
+    if (ym !== prev) turns.push([i, ym]);
+    prev = ym;
+  }
+  const every = [1, 2, 3, 6, 12].find(n => turns.length / n <= 13) || 12;
+  const ticks = turns.filter(([, ym], k) => every === 1 ? k > 0 || turns.length === 1 : (+ym.slice(5) - 1) % every === 0)
+    .map(([i, ym]) => [i, ym.endsWith('-01') ? ym.slice(0, 4) : WR_MONTHS[+ym.slice(5) - 1].slice(0, 3)]);
+  return { rows, cols, step, ticks, colDate, hidden: t.rows.length - picked.length };
+}
+
+function renderLibraryTimeline(t) {
+  const el = document.getElementById('library-timeline');
+  hideProgressTip();
+  const m = timelineModel(t, timelineAll);
+  if (!m) { el.innerHTML = '<p class="empty-msg">Nothing here until you’ve read something with a title.</p>'; return; }
+  const x    = i => `${(i / m.cols * 100).toFixed(3)}%`;
+  const fill = level => heatRamp(level / (TL_LEVELS.length - 1));
+  // A hairline between neighbouring weeks, dropped once columns get thin.
+  const w    = m.cols <= 110 ? `calc(${x(1)} - 1px)` : x(1);
+  const total = r => r.secs > 0 ? `${r.secs < 36000 ? (r.secs / 3600).toFixed(1) : Math.round(r.secs / 3600).toLocaleString()}h` : `${fmtChars(r.chars)} chars`;
+  el.innerHTML =
+    `<div class="tl-row tl-axis"><span></span><div class="tl-track">${
+      m.ticks.map(([i, label]) => `<span style="left:${x(i)}">${label}</span>`).join('')}</div><span></span></div>` +
+    m.rows.map((r, k) => `
+      <div class="tl-row" data-row="${k}">
+        <button class="tl-name">${escHtml(r.display_title)}</button>
+        <div class="tl-track">${
+          r.gaps.map(([a, b]) => `<i class="gap" style="left:${x(a)};width:${x(b - a)}"></i>`).join('')}${
+          r.cells.map((c, j) => `<i data-cell="${j}" style="left:${x(c.i)};width:${w};background:${fill(c.level)}"></i>`).join('')}</div>
+        <div class="tl-total">${total(r)}</div>
+      </div>`).join('') +
+    `<div class="tl-foot"><span>Hours a week</span>${
+      TL_LEVELS.map(([, label], i) => `<span><i style="background:${fill(i)}"></i>${label}</span>`).join('')}${
+      t.rows.length > TL_ROWS ? `<button class="btn btn-outline btn-sm">${
+        timelineAll ? `Show the ${TL_ROWS} most-read` : `Show all ${t.rows.length}`}</button>` : ''}</div>`;
+
+  const rowOf = e => { const n = e.target.closest('[data-row]'); return n && m.rows[+n.dataset.row]; };
+  el.onclick = e => {
+    if (e.target.closest('.tl-foot .btn')) { timelineAll = !timelineAll; renderLibraryTimeline(t); return; }
+    if (e.target.closest('.tl-name')) openTitleFromStats(rowOf(e).key);
+  };
+  el.onmouseover = e => {
+    const r = rowOf(e), cell = e.target.closest('[data-cell]');
+    if (cell) {
+      const c = r.cells[+cell.dataset.cell], a = m.colDate(c.i);
+      const when = m.step === 1 ? `Week of ${tlDate(a)}` : `${tlDate(a)} – ${tlDate(isoShiftDay(a, m.step * 7 - 1))}`;
+      showProgressTip(cell, r.display_title, `${when} · ${[
+        c.secs  > 0 ? fmtTime(c.secs) : '', c.chars > 0 ? `${fmtChars(Math.round(c.chars))} chars` : ''].filter(Boolean).join(' · ')}`);
+    } else if (r && e.target.closest('.tl-name')) {
+      showProgressTip(e.target, r.display_title,
+        `${r.first === r.last ? tlDate(r.first) : `${tlDate(r.first)} – ${tlDate(r.last)}`} · read on ${r.days} day${r.days === 1 ? '' : 's'}`);
+    } else hideProgressTip();
+  };
+  el.onmouseleave = hideProgressTip;
+}
+
+function tlDate(iso) { return `${fmtShortDate(iso)}, ${iso.slice(0, 4)}`; }
+
+// A lifetime row's own page on Media: a series' or a title's.
+async function openTitleFromStats(key) {
+  hideProgressTip();
+  await navigate('media');
+  if (currentPage !== 'media') return;       // left again while it loaded
+  if (key.startsWith('series:')) await openSeriesDetail(+key.slice(7));
+  else await openMediaDetail(key);
 }
 
 // #11 — box plots, hand-rolled. Chart.js core has no boxplot and this is an
@@ -9164,7 +9286,7 @@ function buildWrappedSlides(d) {
           <div class="wr-tnum">${fmtTime(r.secs)}</div>
         </div>`).join('')}</div>
       <div class="wr-sub" style="margin-top:16px">${
-        share >= 1 ? `<b>${escHtml(top[0].display_title)}</b> took ${fmtPct(share)}% of your ${noun}. ` : ''}${
+        share >= 1 && share <= 100 ?   /* a title's own hours can include time the total leaves out */ `<b>${escHtml(top[0].display_title)}</b> took ${fmtPct(share)}% of your ${noun}. ` : ''}${
         d.title_count > top.length ? `${d.title_count} titles in all.` : ''}</div>`);
   }
 

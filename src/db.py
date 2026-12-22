@@ -1946,7 +1946,7 @@ def _game_id_to_title():
     )}
 
 
-def _title_daily(days=90):
+def _title_daily(days=90, full_time=False):
     """{title: {date: [chars, secs]}} over the last `days` logical days, with GSM
     rollover attribution and the manual overlay applied.
 
@@ -1955,6 +1955,12 @@ def _title_daily(days=90):
     so within a title it relabels which day owns the reading; it only nets to
     zero if both endpoints fall in the window, which is exactly why a per-day
     series has to apply it even though a per-title TOTAL doesn't.
+
+    `full_time` keeps the time of time_excluded rows. That time is held out of
+    totals because something else already counts it (a CSV log of the same days,
+    say), so a view of the TITLE'S OWN hours beside its characters needs it, as
+    on its Media page; without it a week can read "8 min, 26k chars". Never feed
+    the result into a global total.
 
     Powers the media-card sparklines and the shelf view's ETA. Upper bound is
     clamped to logical today so rollover-window rows can't leak."""
@@ -1968,9 +1974,10 @@ def _title_daily(days=90):
         cell[0] += chars
         cell[1] += secs
 
+    secs = "time_seconds" if full_time else \
+        "CASE WHEN time_excluded=0 OR time_excluded IS NULL THEN time_seconds ELSE 0 END"
     for t, d, c, s in _q(
-        "SELECT title, session_date, COALESCE(SUM(chars_read),0), "
-        "COALESCE(SUM(CASE WHEN time_excluded=0 OR time_excluded IS NULL THEN time_seconds ELSE 0 END),0) "
+        f"SELECT title, session_date, COALESCE(SUM(chars_read),0), COALESCE(SUM({secs}),0) "
         "FROM sessions WHERE title IS NOT NULL AND title<>'' AND session_date>=? "
         "GROUP BY title, session_date", since or "0000-00-00"
     ):
@@ -2136,6 +2143,59 @@ def get_title_streams(days=None, min_share=0.005):
         for t in order
     ]
     return {"dates": dates, "series": series}
+
+
+def get_library_timeline():
+    """When each title was read, week by week, for the Lifetime timeline.
+
+    {"start": Monday of the first week, "weeks": how many through this week,
+     "rows": [{key, display_title, first, last, days, secs, chars,
+               cells: [[week index, secs, chars], ...]}]}, earliest start first.
+
+    `cells` holds only the weeks with reading in them; the holes between a row's
+    first and last are the gaps the chart draws. Built on _title_daily like the
+    streams chart beside it, so both overlays apply and a series is one row
+    (key "series:<id>"). Per-title rail: a chars-excluded title keeps its count,
+    and time is the title's own in full, matching its Media page.
+
+    Pooled buckets (YouTube, Anki, untitled stopwatch rows) aren't titles and
+    are left out, by the same source list Wrapped uses. A day needs characters
+    or a second of time to count, the test _compute_title_core applies, so the
+    husk a rollover leaves behind can't stretch a row."""
+    to_group, labels = _series_grouping()
+    aliases = _get_aliases()
+    ph = ",".join("?" * len(_WRAPPED_HIDDEN_SOURCES))
+    titles = {t for (t,) in _q(
+        f"SELECT DISTINCT title FROM sessions WHERE title IS NOT NULL AND title<>'' "
+        f"AND source NOT IN ({ph})", *sorted(_WRAPPED_HIDDEN_SOURCES))}
+    daily = _group_title_daily(
+        {t: m for t, m in _title_daily(None, full_time=True).items() if t in titles}, to_group)
+    daily = {k: {d: cs for d, cs in m.items() if cs[0] > 0 or cs[1] >= 1} for k, m in daily.items()}
+    daily = {k: m for k, m in daily.items() if m}
+    if not daily:
+        return {"start": None, "weeks": 0, "rows": []}
+
+    start = date.fromisoformat(_week_start(min(min(m) for m in daily.values())))
+    weeks = (date.fromisoformat(_week_start(get_today())) - start).days // 7 + 1
+    rows = []
+    for key, m in daily.items():
+        cells = {}
+        for d, (c, s) in m.items():
+            cell = cells.setdefault((date.fromisoformat(d) - start).days // 7, [0, 0])
+            cell[0] += s
+            cell[1] += c
+        rows.append({
+            "key":           key,
+            "display_title": labels.get(key, aliases.get(key, key)),
+            "first":         min(m),
+            "last":          max(m),
+            "days":          len(m),
+            "secs":          sum(s for _c, s in m.values()),
+            "chars":         sum(c for c, _s in m.values()),
+            "cells":         [[i, s, c] for i, (s, c) in sorted(cells.items())],
+        })
+    rows.sort(key=lambda r: (r["first"], -r["days"], r["display_title"]))
+    return {"start": start.isoformat(), "weeks": weeks, "rows": rows}
 
 
 def _quantile(sorted_vals, q):
@@ -2859,8 +2919,9 @@ def get_wrapped(period):
 
     # ── Titles ────────────────────────────────────────────────────────────────
     # Per-title rail: a chars-excluded title keeps its full count here, exactly
-    # as on its media card (CLAUDE.md, media_chars_excluded rule 2).
-    all_daily = _title_daily(None)
+    # as on its media card (CLAUDE.md, media_chars_excluded rule 2), and its
+    # hours are its own in full. The headline total above never reads this map.
+    all_daily = _title_daily(None, full_time=True)
     meta = {t: (src, atype) for t, src, atype in _q(
         "SELECT title, COALESCE(MAX(CASE WHEN source <> 'manual' THEN source END), 'manual'), "
         "MAX(activity_type) FROM sessions WHERE title IS NOT NULL AND title <> '' GROUP BY title")}

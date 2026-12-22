@@ -788,6 +788,25 @@ a cross-title figure goes here as a column or on the Stats page.
   rows share one scale, taken over every title so filtering never moves a dot.
 - A row with nothing in the sorted column goes last in both directions.
 
+# Library timeline (Stats → Lifetime)
+
+`get_library_timeline` in [db.py](src/db.py) gives each title's weeks with
+reading; `timelineModel` in [ui.js](src/ui.js) turns them into columns and gaps.
+
+- **Built on `_title_daily`**, like the streams chart, so both overlays apply.
+  Per-title rail: a chars-excluded title keeps its count. A series is one row.
+- **Time is the title's own, in full** (`_title_daily(full_time=True)`), so it
+  matches the Media page. `time_excluded` time is held out of totals because
+  another row counts it (untitled CSV rows cover months of early GSM history),
+  and `_title_daily` drops it while keeping those rows' characters: the timeline
+  first shipped reading "8 min, 26k chars". Wrapped's top and finished titles use
+  the same flag. **Never sum a `full_time` map into a global figure**; that
+  double-counts.
+- **Which rows show is by days read, not hours** (`TL_ROWS`): reading logged
+  without a time has no hours and would never make the cut.
+- Past `TL_COLS` weeks, columns pool several weeks and take the **average** week's
+  level, so a long history doesn't come out darker than a short one.
+
 # Day view: a clicked heatmap square
 
 `openDayView` in [ui.js](src/ui.js), Api `get_day`. Two rules:
