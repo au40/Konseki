@@ -250,7 +250,31 @@ class Api:
 
     # ── History ───────────────────────────────────────────────────────────────
     def get_history(self):
+        """The newest 30 rows, for the Log page's own list."""
         return self._session_rows(get_recent_sessions(30))
+
+    def get_history_index(self):
+        return db.get_history_index()
+
+    def get_history_page(self, before=None, count=21, query="", activity=""):
+        """Whole days for the History page, newest first, each with its totals."""
+        try:
+            before = date.fromisoformat(str(before)).isoformat() if before else None
+        except ValueError:
+            before = None
+        days, more = db.get_history_days(before, max(1, int(count or 21)), query or "", activity or "")
+        totals  = db._adjusted_day_totals()
+        untimed = db.get_untimed_ids()
+        paged   = db.get_paged_titles()
+        out = []
+        for d, rows in days:
+            chars, secs = totals.get(d, (0, 0))
+            sessions = self._session_rows(rows)
+            for r in sessions:
+                r["time_counted"] = r["id"] not in untimed
+                r["has_page"]     = r["raw_title"] in paged
+            out.append({"date": d, "chars": chars, "secs": secs, "sessions": sessions})
+        return {"days": out, "more": more}
 
     def get_day(self, day):
         """Everything on one display date — a clicked heatmap square."""

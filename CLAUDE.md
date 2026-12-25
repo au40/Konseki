@@ -807,6 +807,15 @@ reading; `timelineModel` in [ui.js](src/ui.js) turns them into columns and gaps.
 - Past `TL_COLS` weeks, columns pool several weeks and take the **average** week's
   level, so a long history doesn't come out darker than a short one.
 
+**The other two per-title views follow it, so a big library stays readable.**
+Reading speed by title (`speedModel`) draws box plots in the timeline's own rows,
+with the same `TL_ROWS` cut and "Show all". What you were reading keeps every band
+the backend sends and never caps them: its key is HTML, because Chart.js's legend
+draws inside the canvas, where long titles squeezed the plot and the overflow
+vanished. `streamColors` picks the colours and the speed rows read them through
+`titleColors`, so a title matches across both; anything pooled into "Other" is grey
+in both.
+
 # Day view: a clicked heatmap square
 
 `openDayView` in [ui.js](src/ui.js), Api `get_day`. Two rules:
@@ -816,11 +825,30 @@ reading; `timelineModel` in [ui.js](src/ui.js) turns them into columns and gaps.
   Totals (`get_day_totals` in [db.py](src/db.py)) are read off the maps the
   Stats page uses, never summed from the rows in JS.
 - **It keeps `time_excluded` rows, with their time zeroed**, badged "time not
-  counted". History drops them; here a day of chars-only backfill would open
-  empty while its characters sit in every total.
+  counted". Without them a day of chars-only backfill would open empty while its
+  characters sit in every total. The dashboard and the Log page's list drop them.
 
 Anything that edits or deletes a session row must call `refreshDayView()`, which
 does nothing when no day is open.
+
+# History page — the day view, for every day
+
+`get_history_days` in [db.py](src/db.py) pages whole days, newest first, and each
+day's rows are `get_recent_sessions(on_date=d)`: **don't write it a query of its
+own**. Day and month figures come off `_adjusted_day_totals`, never summed from
+the rows, and are left off while a search or an activity filter is on, when they'd
+describe more than what's listed.
+
+- The dates it tries include attribution `rollover_date`s, so a day that only
+  received a rollover is found; each is then settled by the rows it really shows,
+  so a day the rollover emptied isn't.
+- **Highlights** (`get_history_index`): a title starts on its first reading day and
+  finishes on its last, once Completed — Wrapped's rule, not `completed_at`. Hour
+  marks are `get_hour_blocks(100)`'s own dates. Titles there are on the per-title
+  rail; the marks and month figures are global.
+- `loadHistory()` refreshes in place (same days, same scroll) and is what edits,
+  deletes and new sessions call; `openHistory()` starts the page over.
+- `get_history` (newest 30 rows) is now only the Log page's "Logged by hand" feed.
 
 # Wrapped: the closing card and its saved picture
 
@@ -979,13 +1007,12 @@ to the old shape fails three of its tests.
 
 ## Accepted limits
 
-- A **suppressed Anki day is invisible in History and on the dashboard** — those
-  two paths drop `time_excluded` rows outright and an Anki row has no chars to
-  carry it. Benign under this rule rather than surprising: a day is only ever
-  suppressed *because* it already has a counted Vocabulary row, so the day still
-  shows Vocabulary time — just the hand-logged row. Its cards still reach the
-  totals via `get_daily_cards`. The day view does list it, marked "time not
-  counted".
+- A **suppressed Anki day is invisible on the dashboard** — that path drops
+  `time_excluded` rows outright and an Anki row has no chars to carry it. Benign
+  under this rule rather than surprising: a day is only ever suppressed *because*
+  it already has a counted Vocabulary row, so the day still shows Vocabulary time —
+  just the hand-logged row. Its cards still reach the totals via `get_daily_cards`.
+  The day view and History do list it, marked "time not counted".
 - **A day's hand-logged figure wins even when it is wrong.** 5 minutes logged by
   hand against 60 really done keeps the 5; the rule is all-or-nothing per day
   (topping up the difference was rejected — it blends an estimate with a

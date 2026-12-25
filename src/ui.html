@@ -28,49 +28,61 @@
 <link rel="stylesheet" href="ui.css">
 </head>
 <body>
+<!-- Line icons for buttons: <svg class="ico"><use href="#i-…"/></svg>, or icon('…') in ui.js. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l1-4.5L16.5 4 20 7.5 8.5 19zM14 6.5l3.5 3.5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l.8 13h8.4L17 7"/></symbol>
+  <symbol id="i-shelf" viewBox="0 0 24 24"><path d="M3.5 20h17M6 20V7h4v13M10 20V4h4v16M14.8 8.6l3.6-1L21 19.5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 4.5h11.5l-2.5 4 2.5 4H6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+</svg>
 <div class="app">
 
   <!-- ── Sidebar ─────────────────────────────────────────────────────────── -->
-  <nav class="sidebar">
+  <nav class="sidebar" aria-label="Pages">
     <div class="sidebar-logo">
       <div class="name-jp">痕跡</div>
     </div>
     <!-- Each item is a line icon (.nav-svg); its label (.nav-label) shows as a
          tooltip beside the rail on hover. -->
-    <div class="nav-item active" data-page="dashboard" onclick="navigate('dashboard')">
+    <button type="button" class="nav-item active" data-page="dashboard" aria-current="page" onclick="navigate('dashboard')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg><span class="nav-label">Dashboard</span>
-    </div>
-    <div class="nav-item" data-page="log" onclick="navigate('log')">
+    </button>
+    <button type="button" class="nav-item" data-page="log" onclick="navigate('log')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/></svg><span class="nav-label">Log entry</span>
-    </div>
-    <div class="nav-item" data-page="history" onclick="navigate('history')">
+    </button>
+    <button type="button" class="nav-item" data-page="history" onclick="navigate('history')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span class="nav-label">History</span>
-    </div>
-    <div class="nav-item" data-page="stats" onclick="navigate('stats')">
+    </button>
+    <button type="button" class="nav-item" data-page="stats" onclick="navigate('stats')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8M12 20V5M19 20v-5"/></svg><span class="nav-label">Stats</span>
-    </div>
-    <div class="nav-item" data-page="goals" onclick="navigate('goals')">
+    </button>
+    <button type="button" class="nav-item" data-page="goals" onclick="navigate('goals')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8"/></svg><span class="nav-label">Goals</span>
-    </div>
-    <div class="nav-item" data-page="media" onclick="navigate('media')">
+    </button>
+    <button type="button" class="nav-item" data-page="media" onclick="navigate('media')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v16h5.5c.8 0 1.5-.7 1.5-1.5z"/></svg><span class="nav-label">Media</span>
-    </div>
-    <div class="nav-item" data-page="catalog" onclick="navigate('catalog')">
+    </button>
+    <button type="button" class="nav-item" data-page="catalog" onclick="navigate('catalog')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg><span class="nav-label">Catalog</span>
-    </div>
-    <div class="nav-item" data-page="settings" onclick="navigate('settings')">
+    </button>
+    <button type="button" class="nav-item" data-page="settings" onclick="navigate('settings')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span class="nav-label">Settings</span>
-    </div>
-    <div class="nav-item" data-page="dev" onclick="navigate('dev')">
+    </button>
+    <button type="button" class="nav-item" data-page="dev" onclick="navigate('dev')">
       <svg class="nav-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg><span class="nav-label">Dev</span>
-    </div>
+    </button>
     <div class="sidebar-actions">
-      <button class="sidebar-action-btn" id="pull-btn" onclick="doPullGSM()"><svg class="sab-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg><span class="sab-label">↻ Pull GSM</span></button>
+      <button class="sidebar-action-btn" id="pull-btn" onclick="doPullGSM()"><svg class="sab-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg><span class="sab-label">Pull GSM</span></button>
       <button class="sidebar-action-btn" id="ttsu-btn"
               onclick="doOpenTtsuZip()"
               ondragover="event.preventDefault(); this.classList.add('drag-over')"
               ondragleave="this.classList.remove('drag-over')"
-              ondrop="doDropTtsuZip(event)"><svg class="sab-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span class="sab-label">⬇ Drag ttsu log zip here</span></button>
+              ondrop="doDropTtsuZip(event)"><svg class="sab-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span class="sab-label">Drop a ッツ log zip here, or click to choose one</span></button>
       <div class="feedback" id="ttsu-feedback" style="margin-top:4px;min-height:14px"></div>
     </div>
     <div class="sidebar-status" id="status">Loading…</div>
@@ -85,7 +97,7 @@
         <h1>Today</h1>
         <div class="right">
           <span class="muted" id="today-date"></span>
-          <button class="btn btn-primary btn-sm" onclick="navigate('log')">＋ Log</button>
+          <button class="btn btn-primary btn-sm" onclick="navigate('log')"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Log</button>
         </div>
       </div>
       <!-- The one-screen tile grid: grid areas are in ui.css (.dash-grid). -->
@@ -249,9 +261,21 @@
 
     <!-- ── History ────────────────────────────────────────────────────────── -->
     <div id="page-history" class="page">
-      <div class="page-header"><h1>Session history</h1></div>
-      <p class="muted" style="margin:6px 0 16px">Most recent 30 sessions</p>
-      <div class="session-list" id="history-list"></div>
+      <div class="page-header"><h1>History</h1><span class="muted" id="hist-since"></span></div>
+      <div class="hist-bar">
+        <div class="seg" id="hist-view-seg">
+          <button class="seg-btn active" data-view="all" onclick="setHistory({ view: 'all' })">Everything</button>
+          <button class="seg-btn" data-view="highlights" onclick="setHistory({ view: 'highlights' })">Highlights</button>
+        </div>
+        <div class="hist-search">
+          <svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" id="hist-query" placeholder="Find a title or series" aria-label="Find a title or series" oninput="onHistoryQuery(this.value)">
+        </div>
+        <select id="hist-activity" aria-label="Activity" onchange="setHistory({ activity: this.value })"></select>
+        <select id="hist-month" aria-label="Go to a month" onchange="setHistory({ month: this.value })"></select>
+      </div>
+      <div id="history-list"></div>
+      <button class="btn btn-outline btn-sm hist-more" id="hist-more" onclick="moreHistory()" style="display:none">Show earlier</button>
     </div>
 
     <!-- ── Stats ──────────────────────────────────────────────────────────── -->
@@ -307,7 +331,7 @@
         <div class="stat-card"><div class="label" id="sc-cph-lbl">Chars / hour</div>
           <div class="value" id="sc-cph" style="color:var(--warn)">—</div>
           <div class="delta-chip" id="sc-cph-delta" style="display:none"></div></div>
-        <div class="stat-card"><div class="label" id="sc-streak-lbl">Current Streak</div>
+        <div class="stat-card"><div class="label" id="sc-streak-lbl">Current streak</div>
           <div class="value" id="sc-streak" style="color:var(--purple)">—</div></div>
       </div>
 
@@ -382,7 +406,7 @@
       <div class="stats-mid">
       <section class="stats-tile stats-dow">
         <h2>Time by day of week</h2>
-        <div class="chart-wrap"><canvas id="chart-dow" height="180"></canvas></div>
+        <div class="chart-wrap"><canvas id="chart-dow" height="220"></canvas></div>
       </section>
 
       <section class="stats-tile stats-act">
@@ -397,7 +421,6 @@
            "how has the mix shifted") that a 30-day window can't. -->
       <div class="showcase-head">
         <h2 style="margin:0">Lifetime</h2>
-        <span class="muted" style="font-size:11px">All-time — not affected by the range above</span>
       </div>
 
       <!-- Leads the Lifetime section: it's the only one here that asks about
@@ -414,33 +437,29 @@
           <button class="seg-btn"        data-block="250" onclick="setBlockSize(250)">250h</button>
         </div>
       </div>
-      <p class="muted showcase-note">Calendar days from one milestone to the next — shorter bars mean a faster
-        stretch. The dashed bar is the block you're in now.</p>
-      <div class="chart-wrap"><canvas id="chart-hour-blocks" height="200"></canvas></div>
-      </section>
-
-      <section class="stats-tile">
-      <h3 class="showcase-sub">What you were reading</h3>
-      <div class="chart-wrap"><canvas id="chart-streams" height="220"></canvas></div>
-      </section>
-
-      <section class="stats-tile stats-wide">
-      <h3 class="showcase-sub">Library timeline</h3>
-      <p class="muted showcase-note">Each title from the first day you read it to the last. A thin line is time away
-        from it. A series shares one row. Click a title to open it.</p>
-      <div id="library-timeline"></div>
-      </section>
-
-      <section class="stats-tile">
-      <h3 class="showcase-sub">Reading speed by title</h3>
-      <p class="muted showcase-note">Box shows the middle half of your daily speeds; the line inside is the
-        median, whiskers are the slowest and fastest days. Slowest median first.</p>
-      <div class="chart-wrap"><canvas id="chart-speed-dist" height="240"></canvas></div>
+      <div class="chart-wrap"><canvas id="chart-hour-blocks" height="226"></canvas></div>
       </section>
 
       <section class="stats-tile">
       <h3 class="showcase-sub">Activity mix over time</h3>
-      <div class="chart-wrap"><canvas id="chart-activity-trend" height="200"></canvas></div>
+      <div class="chart-wrap"><canvas id="chart-activity-trend" height="212"></canvas></div>
+      </section>
+
+      <!-- The three views with a row, band or name per title take the full width. -->
+      <section class="stats-tile stats-wide">
+      <h3 class="showcase-sub">What you were reading</h3>
+      <div class="chart-wrap"><canvas id="chart-streams" height="240"></canvas></div>
+      <div id="streams-key" class="st-key"></div>
+      </section>
+
+      <section class="stats-tile stats-wide">
+      <h3 class="showcase-sub">Library timeline</h3>
+      <div id="library-timeline"></div>
+      </section>
+
+      <section class="stats-tile stats-wide">
+      <h3 class="showcase-sub">Reading speed by title</h3>
+      <div id="speed-dist"></div>
       </section>
       </div>
 
@@ -458,16 +477,13 @@
             <button class="seg-btn"        data-pace="monthly" onclick="setGoalPaceView('monthly')">Monthly</button>
           </div>
           <div class="goal-head-btns">
-            <button class="btn btn-sm btn-seg" style="flex:1;justify-content:center" id="completed-btn" onclick="showCompletedGoals()">Completed</button>
-            <button class="btn btn-sm btn-seg" style="flex:1;justify-content:center" id="new-goal-btn"   onclick="openGoalDialog()">New Goal</button>
+            <button class="btn btn-sm btn-seg" id="completed-btn" onclick="showCompletedGoals()">Completed</button>
+            <button class="btn btn-sm btn-primary" id="new-goal-btn" onclick="openGoalDialog()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>New goal</button>
           </div>
         </div>
       </div>
-      <p class="muted" style="margin:6px 0 20px">Set a target, a deadline, and let the tracker tell you what you need to do each day or week to get there.</p>
-
       <div id="goal-active-view">
         <div class="goal-list" id="goal-list">
-          <p class="empty-msg">No goals yet. Add one above.</p>
         </div>
       </div>
 
@@ -493,9 +509,9 @@
             <span class="muted" id="media-count"></span>
           </div>
           <div style="display:flex;gap:8px">
-            <button class="btn btn-outline btn-sm" onclick="openShelf()">📖 Shelf</button>
-            <button class="btn btn-outline btn-sm" onclick="openToRead()">📚 To-read</button>
-            <button class="btn btn-outline btn-sm" onclick="openAddMediaModal()">+ Add media</button>
+            <button class="btn btn-outline btn-sm" onclick="openShelf()"><svg class="ico" aria-hidden="true"><use href="#i-shelf"/></svg>Shelf</button>
+            <button class="btn btn-outline btn-sm" onclick="openToRead()"><svg class="ico" aria-hidden="true"><use href="#i-bookmark"/></svg>To-read</button>
+            <button class="btn btn-outline btn-sm" onclick="openAddMediaModal()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add media</button>
           </div>
         </div>
         <div class="media-status-bar">
@@ -543,7 +559,7 @@
           <div class="detail-info">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
               <div id="series-detail-name" class="detail-title" style="margin-bottom:0"></div>
-              <button class="btn btn-outline btn-sm" onclick="doRenameSeriesPrompt()" style="flex-shrink:0">✎ Rename</button>
+              <button class="btn btn-outline btn-sm" onclick="doRenameSeriesPrompt()" style="flex-shrink:0"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>Rename</button>
             </div>
             <div id="series-detail-badge"></div>
             <!-- Members list replaces description -->
@@ -614,7 +630,7 @@
             <div id="detail-desc" class="detail-desc"></div>
             <div id="detail-milestones" class="milestones-list" style="display:none"></div>
             <div id="detail-milestones-add" style="margin-top:8px">
-              <button class="btn btn-outline btn-sm" onclick="openAddMilestoneModal()">+ Add milestone</button>
+              <button class="btn btn-outline btn-sm" onclick="openAddMilestoneModal()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add milestone</button>
             </div>
           </div>
         </div>
@@ -628,7 +644,7 @@
             <span id="detail-progress-pct" class="detail-progress-pct"></span>
             <span class="detail-progress-counts-wrap">
               <span id="detail-progress-counts" class="detail-progress-counts"></span>
-              <button id="detail-progress-edit" class="progress-edit-btn" style="display:none" title="Edit progress bar length">✎</button>
+              <button id="detail-progress-edit" class="progress-edit-btn" style="display:none" title="Edit progress bar length" aria-label="Edit progress bar length"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg></button>
             </span>
           </div>
           <div class="progress-track" id="detail-progress-track">
@@ -681,9 +697,9 @@
           <div class="detail-info">
             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
               <div id="milestone-title" class="detail-title" style="margin-bottom:0"></div>
-              <button class="btn btn-primary btn-sm" id="milestone-end-btn" onclick="endCurrentMilestone()" style="display:none">⏹ End milestone</button>
-              <button class="btn btn-outline btn-sm" id="milestone-edit-btn" onclick="openEditMilestoneModal()">✎ Edit</button>
-              <button class="btn btn-outline btn-sm btn-danger" id="milestone-delete-btn" onclick="deleteCurrentMilestone()">✕ Delete</button>
+              <button class="btn btn-primary btn-sm" id="milestone-end-btn" onclick="endCurrentMilestone()" style="display:none"><svg class="ico" aria-hidden="true"><use href="#i-stop"/></svg>End milestone</button>
+              <button class="btn btn-outline btn-sm" id="milestone-edit-btn" onclick="openEditMilestoneModal()"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg>Edit</button>
+              <button class="btn btn-outline btn-sm btn-danger" id="milestone-delete-btn" onclick="deleteCurrentMilestone()"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>Delete</button>
             </div>
           </div>
         </div>
@@ -728,8 +744,8 @@
             <span class="muted" id="shelf-count"></span>
           </div>
         </div>
-        <p class="muted" style="margin:6px 0 14px">Titles you're partway through, most recently read first.
-          Estimates project from each title's own trailing 7-reading-day speed.</p>
+        <p class="muted" style="margin:0 0 14px">Titles you're partway through, most recently read first.
+          Time left uses your speed over the last 7 days you read that title.</p>
 
         <div id="shelf-list" class="shelf-list"></div>
         <div style="height:32px"></div>
@@ -748,21 +764,21 @@
             <span class="muted" id="toread-count"></span>
           </div>
         </div>
-        <p class="muted" style="margin:6px 0 14px">Media you mean to start. Remove an entry once you begin it.</p>
+        <p class="muted" style="margin:0 0 14px">Media you mean to start. Remove an entry once you begin it.</p>
 
         <div class="toread-tabs-bar">
           <div class="seg" id="toread-tabs"></div>
-          <button class="btn btn-outline btn-sm toread-cat-op" onclick="addToReadCategory()" title="Add a category">＋</button>
-          <button class="btn btn-outline btn-sm toread-cat-op" id="toread-cat-rename" onclick="renameToReadCategory()" title="Rename this category" style="display:none">✎</button>
-          <button class="btn btn-outline btn-sm toread-cat-op" id="toread-cat-delete" onclick="deleteToReadCategory()" title="Delete this category" style="display:none">🗑</button>
+          <button class="btn btn-outline btn-sm toread-cat-op" onclick="addToReadCategory()" title="Add a category" aria-label="Add a category"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+          <button class="btn btn-outline btn-sm toread-cat-op" id="toread-cat-rename" onclick="renameToReadCategory()" title="Rename this category" aria-label="Rename this category" style="display:none"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg></button>
+          <button class="btn btn-outline btn-sm toread-cat-op" id="toread-cat-delete" onclick="deleteToReadCategory()" title="Delete this category" aria-label="Delete this category" style="display:none"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
         </div>
 
         <div class="toread-add-row">
           <input type="text" id="toread-title" placeholder="Title…" onkeydown="if(event.key==='Enter') addToReadItem()">
           <select id="toread-cat"></select>
-          <input type="number" id="toread-diff" min="1" max="10" step="1" placeholder="Diff 1–10"
+          <input type="number" id="toread-diff" min="1" max="10" step="1" placeholder="1–10" title="Difficulty, 1 to 10" aria-label="Difficulty, 1 to 10"
                  onkeydown="if(event.key==='Enter') addToReadItem()">
-          <button class="btn btn-primary btn-sm" onclick="addToReadItem()">＋ Add</button>
+          <button class="btn btn-primary btn-sm" onclick="addToReadItem()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add</button>
         </div>
         <div class="feedback" id="toread-feedback"></div>
 
@@ -774,17 +790,16 @@
 
     <!-- ── Catalog ────────────────────────────────────────────────────────── -->
     <div id="page-catalog" class="page">
-      <div class="page-header"><h1>Catalog</h1></div>
+      <div class="page-header">
+        <h1>Catalog</h1>
+        <button class="btn btn-primary btn-sm" onclick="addCatalogRow()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add entry</button>
+      </div>
 
       <div class="catalog-top">
-        <div class="catalog-left">
-          <p class="muted catalog-intro">
-            A reading ledger for character / volume tracking. Titles you read in the
-            tracker are added automatically and their char counts grow as you read more —
-            nothing here ever touches your stats.
-          </p>
-          <button class="btn btn-outline btn-sm" onclick="addCatalogRow()">＋ Add entry</button>
-        </div>
+        <p class="muted catalog-intro">
+          Everything you've read, counted in books. Titles from the tracker add themselves
+          and grow as you read; add anything else by hand. Nothing here changes your stats.
+        </p>
         <div class="catalog-hero">
           <div class="catalog-hero-main">
             <span class="catalog-hero-num" id="catalog-books">0.0</span>
@@ -818,11 +833,11 @@
       <div id="settings-main-view">
       <div class="page-header"><h1>Settings</h1></div>
 
-      <div class="settings-section" style="margin-top:20px">
+      <div class="settings-section">
         <div class="card setup-entry-card" onclick="openSetupWizard()">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
             <div>
-              <h3 style="margin:0 0 4px">First-time setup / Import wizard</h3>
+              <h3 style="margin:0 0 4px">First-time setup</h3>
               <p class="muted" style="margin:0">Import data from a previous tracker, GameSentenceMiner, or ッツ Reader.</p>
             </div>
             <span style="color:var(--dim);font-size:18px">›</span>
@@ -830,10 +845,12 @@
         </div>
       </div>
 
-      <div class="settings-section" style="margin-top:20px">
+      <div class="settings-section">
         <div class="card">
-          <h3>GameSentenceMiner</h3>
-          <p class="muted">API URL (default: http://localhost:7275/api/stats)</p>
+          <div class="set-head">
+            <h3>GameSentenceMiner</h3>
+            <p class="muted">Where to read your GSM stats from. The default is http://localhost:7275/api/stats.</p>
+          </div>
           <div class="settings-row">
             <input type="text" id="gsm-url" class="url-input" value="http://localhost:7275/api/stats" onchange="saveSettings()">
             <button class="btn btn-outline btn-sm" onclick="doTestGSM()">Test connection</button>
@@ -844,8 +861,10 @@
 
       <div class="settings-section">
         <div class="card">
-          <h3>Day rollover</h3>
-          <p class="muted" style="margin-bottom:12px">Sessions logged before this time count as the previous day.</p>
+          <div class="set-head">
+            <h3>Day rollover</h3>
+            <p class="muted">Sessions logged before this time count as the previous day.</p>
+          </div>
           <select id="rollover-hour" onchange="saveSettings()" style="max-width:280px">
             <option value="0">Midnight (default — no rollover)</option>
             <option value="1">1:00 AM</option>
@@ -860,7 +879,7 @@
 
       <div class="settings-section">
         <div class="card">
-          <h3>Appearance</h3>
+          <div class="set-head"><h3>Appearance</h3></div>
           <div class="form-group" style="margin:0 0 16px">
             <label>Mode</label>
             <div class="seg" role="group" aria-label="Mode" style="width:max-content">
@@ -886,18 +905,20 @@
            "＋" chip at the end of that page's activity row opens this section. -->
       <div class="settings-section" id="settings-categories">
         <div class="card">
-          <h3>Activity categories</h3>
-          <p class="muted" style="margin-bottom:14px">Add your own activity categories alongside the built-in ones.</p>
+          <div class="set-head">
+            <h3>Activity categories</h3>
+            <p class="muted">Add your own activity categories alongside the built-in ones.</p>
+          </div>
           <div class="pill-group" id="custom-cat-list" style="margin-bottom:14px"></div>
           <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end">
             <div class="form-group" style="margin-bottom:0">
               <label>Category name</label>
               <input type="text" id="new-cat-name" maxlength="32">
             </div>
-            <button class="btn btn-outline" style="height:40px" onclick="doAddCategory()">Add</button>
+            <button class="btn btn-outline" onclick="doAddCategory()">Add</button>
           </div>
           <div style="margin-top:10px">
-            <label class="muted">Color</label>
+            <label class="muted">Colour</label>
             <div class="color-grid" id="cat-color-swatches"></div>
           </div>
           <div class="feedback" id="cat-feedback"></div>
@@ -906,20 +927,22 @@
 
       <div class="settings-section">
         <div class="card">
-          <h3>Browser extension</h3>
-          <p class="muted" style="margin-bottom:12px">Copy these into the Konseki Sync extension popup.</p>
+          <div class="set-head">
+            <h3>Browser extension</h3>
+            <p class="muted">Copy these into the Konseki Sync extension popup.</p>
+          </div>
           <div class="settings-row" style="margin-bottom:8px">
-            <label style="min-width:48px;color:var(--text-muted);font-size:12px">Host</label>
+            <label class="set-label">Host</label>
             <input type="text" id="ext-host" readonly style="max-width:150px;font-family:monospace;font-size:13px">
             <button class="btn btn-outline btn-sm" onclick="copyExtField('ext-host')">Copy</button>
           </div>
           <div class="settings-row" style="margin-bottom:8px">
-            <label style="min-width:48px;color:var(--text-muted);font-size:12px">Port</label>
+            <label class="set-label">Port</label>
             <input type="text" id="ext-port" readonly style="max-width:90px;font-family:monospace;font-size:13px">
             <button class="btn btn-outline btn-sm" onclick="copyExtField('ext-port')">Copy</button>
           </div>
           <div class="settings-row">
-            <label style="min-width:48px;color:var(--text-muted);font-size:12px">Token</label>
+            <label class="set-label">Token</label>
             <input type="text" id="ext-token" readonly style="font-family:monospace;font-size:11px">
             <button class="btn btn-outline btn-sm" onclick="copyExtField('ext-token')">Copy</button>
             <button class="btn btn-outline btn-sm" onclick="rerollExtToken()">Reroll</button>
@@ -947,29 +970,29 @@
 
       <div class="settings-section">
         <div class="card">
-          <h3>Always-on inbox</h3>
-          <p class="muted" style="margin-bottom:12px;line-height:1.6">
-            Optional. Point your devices at a box that's always on (a Pi, or any machine
+          <div class="set-head">
+            <h3>Always-on inbox</h3>
+            <p class="muted">Optional. Point your devices at a box that's always on (a Pi, or any machine
             that stays up) and they can sync while this computer is asleep. Konseki collects
-            whatever queued up there each time it runs. Leave blank to keep everything direct.
-          </p>
+            whatever queued up there each time it runs. Leave blank to keep everything direct.</p>
+          </div>
           <div class="settings-row" style="margin-bottom:8px">
-            <label style="min-width:70px;color:var(--text-muted);font-size:12px">Inbox URL</label>
+            <label class="set-label">Inbox URL</label>
             <input type="text" id="inbox-url" placeholder="http://konseki-pi.local:18463"
                    onchange="saveInboxSettings()" style="max-width:280px;font-family:monospace;font-size:12px">
           </div>
           <div class="settings-row">
-            <label style="min-width:70px;color:var(--text-muted);font-size:12px">Check every</label>
+            <label class="set-label">Check every</label>
             <input type="number" id="inbox-drain-secs" min="15" max="3600" placeholder="120"
                    onchange="saveInboxSettings()" style="max-width:100px">
-            <span style="color:var(--text-muted);font-size:13px">seconds</span>
+            <span class="muted">seconds</span>
           </div>
           <div class="settings-row" style="margin-top:12px">
             <button class="btn btn-outline btn-sm" onclick="refreshInboxStatus()">Check now</button>
             <span id="inbox-status" class="muted" style="font-size:12px"></span>
           </div>
           <div class="settings-row" style="margin-top:10px;align-items:flex-start">
-            <label style="min-width:70px;color:var(--muted);font-size:12px">Backups</label>
+            <label class="set-label">Backups</label>
             <span id="backup-status" class="muted" style="font-size:12px"></span>
           </div>
           <p class="muted" style="margin-top:8px;font-size:11px;line-height:1.5">
@@ -983,24 +1006,26 @@
 
       <div class="settings-section">
         <div class="card">
-          <h3 style="color:var(--text-muted)">Advanced</h3>
-          <p class="muted" style="margin-bottom:16px">For power users. Defaults are fine for most setups.</p>
+          <div class="set-head">
+            <h3>Advanced</h3>
+            <p class="muted">For power users. Defaults are fine for most setups.</p>
+          </div>
 
-          <label style="display:block;margin-bottom:6px;font-size:13px">GSM pull debounce</label>
+          <label class="set-sub">GSM pull debounce</label>
           <p class="muted" style="margin-bottom:8px">How long GSM must be idle before the tracker pulls new stats. Increase this if GSM is resource-heavy while you're playing.</p>
           <div class="settings-row">
             <input type="number" id="gsm-debounce" min="5" max="3600" placeholder="60" onchange="saveSettings()" style="max-width:100px">
-            <span style="color:var(--text-muted);font-size:13px">seconds</span>
+            <span class="muted">seconds</span>
           </div>
 
-          <label style="display:block;margin:16px 0 6px;font-size:13px">GSM reopen catch-up gap <span style="color:var(--text-muted);font-weight:normal">(experimental)</span></label>
+          <label class="set-sub">GSM reopen catch-up gap <span style="color:var(--dim);font-weight:400">(experimental)</span></label>
           <p class="muted" style="margin-bottom:8px">Off by default. If GSM was idle this long before a new write, pull immediately on the next write — catches the previous session's tail reading time that flushed after the app closed. Usually unnecessary: the normal settle pull already handles it. Set a value (e.g. 300) to enable.</p>
           <div class="settings-row">
             <input type="number" id="gsm-open-gap" min="0" max="86400" placeholder="0" onchange="saveSettings()" style="max-width:100px">
-            <span style="color:var(--text-muted);font-size:13px">seconds (0 = off)</span>
+            <span class="muted">seconds (0 = off)</span>
           </div>
 
-          <label style="display:block;margin:16px 0 6px;font-size:13px">GSM per-sitting timestamps <span style="color:var(--text-muted);font-weight:normal">(shadow)</span></label>
+          <label class="set-sub">GSM per-sitting timestamps <span style="color:var(--dim);font-weight:400">(shadow)</span></label>
           <p class="muted" style="margin-bottom:8px">GSM's <code>/api/today-stats</code> reports each sitting with a start and end time, and its real measured duration. The normal pull has neither — it works time out by dividing characters by speed, which loses real minutes when that speed figure runs high.</p>
           <p class="muted" style="margin-bottom:8px"><strong>Shadow</strong> records and compares only; nothing you see changes. <strong>Use measured time</strong> additionally stores GSM's real duration — but only for a day it can prove it saw in full, by matching character counts. Any day it can't, it silently leaves alone, so the worst case is no improvement rather than a wrong number.</p>
           <div class="settings-row">
@@ -1034,13 +1059,13 @@
           Bring your existing immersion data into the tracker. Each section is independent — use whichever ones apply to you.
         </p>
 
-        <!-- Step 1: CSV -->
+        <!-- CSV -->
         <div class="settings-section">
           <div class="card">
-            <h3><span class="setup-step-num">1</span>Import CSV from previous tracker</h3>
-            <p class="muted" style="margin-bottom:14px;line-height:1.6">
-              CSV columns: <code>Activity, Language, Activity Type, Time (minutes), Date</code>
-            </p>
+            <div class="set-head">
+              <h3>CSV from another tracker</h3>
+              <p class="muted">CSV columns: <code>Activity, Language, Activity Type, Time (minutes), Date</code></p>
+            </div>
             <div style="display:flex;align-items:center;gap:14px">
               <button class="btn btn-outline btn-sm" onclick="doImportCSV()">Choose CSV file…</button>
               <span class="feedback" id="setup-csv-feedback"></span>
@@ -1048,19 +1073,19 @@
           </div>
         </div>
 
-        <!-- Step 2: GSM -->
+        <!-- GSM -->
         <div class="settings-section">
           <div class="card">
-            <h3><span class="setup-step-num">2</span>Import history from GameSentenceMiner</h3>
-            <p class="muted" style="margin-bottom:10px;line-height:1.6">
-              Reads GSM's local database directly to pull authoritative per-day chars and reading time for every game you've played. Per game:
-              <strong>Track</strong> includes the game in the import; <strong>Count as time</strong> sets whether new rows count toward your time stats. Existing rows in your tracker keep whatever state they already have — the import never silently changes that.
-            </p>
+            <div class="set-head">
+              <h3>GameSentenceMiner history</h3>
+              <p class="muted">Reads GSM's local database directly to pull authoritative per-day chars and reading time for every game you've played. Per game:
+              <strong>Track</strong> includes the game in the import; <strong>Count as time</strong> sets whether new rows count toward your time stats. Existing rows in your tracker keep whatever state they already have — the import never silently changes that.</p>
+            </div>
             <p class="muted" style="font-size:11px;margin-bottom:12px">Reading from: <span id="gsm-db-path" style="font-family:monospace">…</span></p>
             <div id="gsm-anomalies-banner" style="margin-bottom:12px"></div>
             <div id="gsm-games-list" style="margin-bottom:12px"></div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn btn-outline btn-sm" onclick="doRefreshGSMGames()">↻ Refresh games</button>
+              <button class="btn btn-outline btn-sm" onclick="doRefreshGSMGames()">Refresh games</button>
               <button class="btn btn-outline btn-sm" onclick="doPreviewGSMImport()">Preview import</button>
               <button class="btn btn-primary btn-sm" id="gsm-apply-btn" onclick="doApplyGSMImport()" disabled>Apply import</button>
             </div>
@@ -1070,17 +1095,17 @@
           </div>
         </div>
 
-        <!-- Step 3: ッツ Reader -->
+        <!-- ッツ Reader -->
         <div class="settings-section">
           <div class="card">
-            <h3><span class="setup-step-num">3</span>Import history from ッツ Reader</h3>
-            <p class="muted" style="margin-bottom:10px;line-height:1.6">
-              ッツ Reader can export all of your stats as a zip file. To import:
-            </p>
+            <div class="set-head">
+              <h3>ッツ Reader history</h3>
+              <p class="muted">ッツ Reader can export all of your stats as a zip file.</p>
+            </div>
             <ol class="muted" style="margin:0 0 14px 18px;line-height:1.7">
               <li>Open ッツ Reader and go to the <strong>Statistics</strong> page.</li>
               <li>Click the option to download all stats as a zip.</li>
-              <li>Drag the zip onto the <strong>⬇ Drag ttsu log zip here</strong> button in the sidebar.</li>
+              <li>Drag the zip onto the <strong>import</strong> button at the bottom of the sidebar, or click it to choose the file.</li>
             </ol>
             <label class="toggle-label setup-toggle">
               <input type="checkbox" id="ttsu-history-include-time" onchange="onSetupTogglePastTime('ttsu')">
@@ -1128,7 +1153,7 @@
           <h3>Console</h3>
           <p class="muted" style="margin-bottom:10px">Log output from this run. [py] = backend, [js] = UI.</p>
           <div class="settings-row" style="margin:0 0 10px">
-            <button class="btn btn-outline btn-sm" onclick="refreshDevLogs()">↻ Refresh</button>
+            <button class="btn btn-outline btn-sm" onclick="refreshDevLogs()">Refresh</button>
             <button class="btn btn-outline btn-sm" onclick="clearDevLogs()">Clear</button>
             <span class="muted" id="dev-log-count" style="font-size:11px"></span>
           </div>
@@ -1142,9 +1167,9 @@
           <p class="muted" style="margin-bottom:10px">Quick scratchpad for bugs and ideas.</p>
           <div class="dev-tabs-bar">
             <div class="seg" id="dev-note-tabs"></div>
-            <button class="btn btn-outline btn-sm dev-tab-op" onclick="addDevTab()" title="Add a tab">＋</button>
-            <button class="btn btn-outline btn-sm dev-tab-op" id="dev-tab-rename" onclick="renameDevTab()" title="Rename this tab" style="display:none">✎</button>
-            <button class="btn btn-outline btn-sm dev-tab-op" id="dev-tab-delete" onclick="deleteDevTab()" title="Delete this tab" style="display:none">🗑</button>
+            <button class="btn btn-outline btn-sm dev-tab-op" onclick="addDevTab()" title="Add a tab" aria-label="Add a tab"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            <button class="btn btn-outline btn-sm dev-tab-op" id="dev-tab-rename" onclick="renameDevTab()" title="Rename this tab" aria-label="Rename this tab" style="display:none"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg></button>
+            <button class="btn btn-outline btn-sm dev-tab-op" id="dev-tab-delete" onclick="deleteDevTab()" title="Delete this tab" aria-label="Delete this tab" style="display:none"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg></button>
           </div>
           <div class="settings-row" style="margin:10px 0 12px">
             <input type="text" id="dev-note-input" placeholder="Jot a bug or idea…" style="flex:1"
@@ -1217,7 +1242,7 @@
         <input type="number" id="edit-log-chars" min="0" oninput="updateEditCharsHint()">
       </div>
       <div class="form-group" id="edit-log-cph-group" style="display:none;width:120px;flex-shrink:0">
-        <label>Chars / hour (optional)</label>
+        <label>or chars per hour</label>
         <input type="number" id="edit-log-cph" min="0" oninput="updateEditCharsHint()">
       </div>
       <div class="form-group" style="flex:1;min-width:160px">
@@ -1394,7 +1419,7 @@
           <input type="number" id="add-media-chars" min="0" oninput="updateAddMediaCharsHint()">
         </div>
         <div class="form-group" id="add-media-cph-group" style="display:none;width:120px;flex-shrink:0">
-          <label>Chars / hour (optional)</label>
+          <label>or chars per hour</label>
           <input type="number" id="add-media-cph" min="0" oninput="updateAddMediaCharsHint()">
         </div>
         <div class="form-group" style="max-width:180px">
@@ -1478,23 +1503,23 @@
   <div id="milestone-dialog" class="card">
     <h2 id="milestone-modal-title" style="margin:0 0 14px">Add milestone</h2>
     <div style="display:flex;flex-direction:column;gap:10px">
-      <label style="font-size:11px;color:var(--dim)">Name
+      <label style="font-size:12px;color:var(--dim)">Name
         <input id="milestone-input-name" type="text" placeholder="e.g. Part 1, Blood and Wine" />
       </label>
-      <label style="font-size:11px;color:var(--dim)">Distinguisher (unit)
+      <label style="font-size:12px;color:var(--dim)">Distinguisher (unit)
         <select id="milestone-input-unit">
           <option value="hours">Hours</option>
           <option value="chars">Characters</option>
         </select>
       </label>
-      <div style="font-size:11px;color:var(--dim)">Color
+      <div style="font-size:12px;color:var(--dim)">Colour
         <div id="milestone-color-strip" class="color-strip"></div>
       </div>
       <div style="display:flex;gap:8px">
-        <label style="flex:1;font-size:11px;color:var(--dim)">Start <span style="opacity:0.7" id="milestone-start-hint">(empty = from beginning)</span>
+        <label style="flex:1;font-size:12px;color:var(--dim)">Start <span style="opacity:0.7" id="milestone-start-hint">(empty = from beginning)</span>
           <input id="milestone-input-start" type="number" step="any" min="0" placeholder="empty" />
         </label>
-        <label style="flex:1;font-size:11px;color:var(--dim)">End <span style="opacity:0.7" id="milestone-end-hint">(empty = ongoing)</span>
+        <label style="flex:1;font-size:12px;color:var(--dim)">End <span style="opacity:0.7" id="milestone-end-hint">(empty = ongoing)</span>
           <input id="milestone-input-end" type="number" step="any" min="0" placeholder="empty" />
         </label>
       </div>
@@ -1512,7 +1537,7 @@
   <div id="media-length-dialog" class="card">
     <h2 id="media-length-title" style="margin:0 0 6px">Add progress bar</h2>
     <p class="muted" id="media-length-sub" style="font-size:12px;margin:0 0 14px"></p>
-    <label style="font-size:11px;color:var(--dim)">Total length (characters)
+    <label style="font-size:12px;color:var(--dim)">Total length (characters)
       <input id="media-length-input" type="number" min="0" step="1" placeholder="e.g. 1200000" />
     </label>
     <div id="media-length-error" style="color:var(--danger);font-size:12px;display:none;margin-top:8px"></div>

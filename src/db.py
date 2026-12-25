@@ -4,6 +4,7 @@ All schema setup, settings helpers, ingestion, and query functions.
 """
 
 import sqlite3
+import unicodedata
 import json
 import csv
 import math
@@ -1545,6 +1546,128 @@ def get_day_totals(d):
         "untimed_ids": {r[0] for r in _q(
             "SELECT id FROM sessions WHERE session_date=? AND time_excluded=1", d)},
     }
+
+# ── History page ────────────────────────────────────────────────────────────
+# The day view, for every day: a page's rows are get_recent_sessions(on_date=…)
+# and its figures come off the Stats page's day totals, so neither can drift from
+# what a clicked heatmap square shows. Nothing here derives a row or a total.
+
+def _search_key(s):
+    """Case and full/half-width folded, so ＦＡＴＥ, Fate and fate all match."""
+    return unicodedata.normalize("NFKC", str(s or "")).casefold()
+
+
+def get_paged_titles():
+    """Titles with a page of their own: the Media grid's, by the source list
+    Wrapped and the timeline use. Pooled buckets (YouTube, Anki, untitled
+    stopwatch rows) aren't titles."""
+    ph = ",".join("?" * len(_WRAPPED_HIDDEN_SOURCES))
+    return {t for (t,) in _q(
+        "SELECT title FROM sessions WHERE title IS NOT NULL AND title<>'' GROUP BY title "
+        "HAVING COALESCE(MAX(CASE WHEN source <> 'manual' THEN source END), 'manual') "
+        f"NOT IN ({ph})", *sorted(_WRAPPED_HIDDEN_SOURCES))}
+
+
+def get_history_days(before=None, count=21, query="", activity=""):
+    """([(date, rows)], more): the `count` newest display dates with something on
+    them, strictly before `before`, always whole days. `query` matches a title,
+    its alias or its series; a filtered day holds only the rows that match."""
+    _, today  = window_bounds()
+    aliases   = _get_aliases()
+    to_group, labels = _series_grouping()
+    needle    = _search_key(query).strip()
+
+    def hit(title, atype):
+        if activity and (atype or "") != activity:
+            return False
+        return not needle or any(needle in _search_key(n) for n in (
+            title, aliases.get(title), labels.get(to_group.get(title))))
+
+    # Dates that might match; the overlays can still empty one, so each is
+    # settled by the rows it actually shows. A rolled-in day may hold no session
+    # of its own, hence the attribution dates.
+    dates = {d for d, t, a in _q("SELECT DISTINCT session_date, title, activity_type FROM sessions")
+             if hit(t, a)}
+    g2t = _game_id_to_title()
+    dates |= {d for d, gid in _q(
+        "SELECT DISTINCT rollover_date, game_id FROM gsm_rollover_attributions "
+        "WHERE rollover_date<>source_date") if hit(g2t.get(gid), "Reading")}
+
+    page = []
+    for d in sorted((d for d in dates if d <= today and (not before or d < before)), reverse=True):
+        rows = [r for r in get_recent_sessions(on_date=d) if hit(r[3], r[4])]
+        if not rows:
+            continue
+        if len(page) == count:
+            return page, True
+        page.append((d, rows))
+    return page, False
+
+
+def get_untimed_ids():
+    """Rows whose time is held out of every total (get_day_totals, all dates)."""
+    return {i for (i,) in _q("SELECT id FROM sessions WHERE time_excluded=1")}
+
+
+def get_history_index():
+    """What the History page needs once, whatever is scrolled to.
+
+    months:     [{key, secs, chars, days}] newest first, summed from the Stats
+                page's day totals.
+    moments:    the Highlights view, newest first. A title's first reading day
+                (start) and, once Completed, its last (finish) — the rule Wrapped
+                uses, not the day the button was pressed. Every 100 lifetime hours
+                (get_hour_blocks) and every million characters.
+    activities: the types there is anything logged under."""
+    tot = _adjusted_day_totals()
+    months = {}
+    for d, (c, s) in tot.items():
+        if c > 0 or s > 0:
+            m = months.setdefault(d[:7], {"key": d[:7], "secs": 0, "chars": 0, "days": 0})
+            m["secs"]  += s
+            m["chars"] += c
+            m["days"]  += 1
+
+    moments = []
+    # Per-title rail, like the timeline: a title's own hours and characters in full.
+    aliases, paged = _get_aliases(), get_paged_titles()
+    to_group, labels = _series_grouping()
+    completed = {t for (t,) in _q("SELECT title FROM media_completions")}
+    atypes = dict(_q("SELECT title, MAX(activity_type) FROM sessions GROUP BY title"))
+    for t, m in _title_daily(None, full_time=True).items():
+        read = {d: cs for d, cs in m.items() if cs[0] > 0 or cs[1] >= 1}
+        if t not in paged or not read:
+            continue
+        first, last = min(read), max(read)
+        what = {"title": t, "display_title": aliases.get(t, t), "activity_type": atypes.get(t),
+                "series": labels.get(to_group.get(t), "")}
+        if t in completed:
+            moments.append({"date": last, "kind": "finish", **what, "days": len(read),
+                            "secs":  sum(s for _c, s in read.values()),
+                            "chars": sum(c for c, _s in read.values())})
+        if t not in completed or first != last:      # read in a day: just "finished"
+            moments.append({"date": first, "kind": "start", **what})
+
+    # A day that passes several marks at once (an import) shows the furthest.
+    hours = {b["end_date"]: int(b["index"] * b["hours"]) for b in get_hour_blocks(100) if b["complete"]}
+    moments += [{"date": d, "kind": "hours", "count": n} for d, n in hours.items()]
+    run = 0
+    for d in sorted(tot):
+        was, run = run, run + tot[d][0]
+        if run // 1_000_000 > was // 1_000_000:
+            moments.append({"date": d, "kind": "chars", "count": int(run // 1_000_000)})
+    order = {"hours": 0, "chars": 1, "finish": 2, "start": 3}
+    moments.sort(key=lambda m: (order[m["kind"]], m.get("display_title", "")))
+    moments.sort(key=lambda m: m["date"], reverse=True)
+
+    return {
+        "months":     [months[k] for k in sorted(months, reverse=True)],
+        "moments":    moments,
+        "activities": [a for (a,) in _q(
+            "SELECT DISTINCT activity_type FROM sessions WHERE activity_type IS NOT NULL "
+            "AND activity_type<>'' ORDER BY activity_type")],
+    }
+
 
 def get_daily_time_series(days):
     if days is None:

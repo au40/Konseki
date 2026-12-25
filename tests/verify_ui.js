@@ -122,6 +122,7 @@ const PROBE = `
   set detailCumulative(v) { detailCumulative = v; },
   sortByManualOrder, orderAfterMove, orderAfterMerge, mediaDropTargetAt,
   isoShiftDay, dayTotalsHTML, makeSessionRow, wrCardModel, buildWrappedSlides, timelineModel,
+  historyMoments, historyBefore, historyMark, streamColors, speedModel, clipText, STREAM_PALETTE, get CT() { return CT; },
 };`;
 
 try {
@@ -554,7 +555,7 @@ check('the running total ends on the title total',
       Math.round(detailCum[detailCum.length - 1] * 100) / 100, 60);
 
 console.log('\n--- M4: shelf activity strip ---');
-const spark = P.sparkHTML([0, 60, 600, 0, 300], '#5B8CFF');
+const spark = P.sparkHTML([0, 60, 600, 0, 300]);
 const heights = [...spark.matchAll(/height:(\d+)%/g)].map(m => +m[1]);
 check('one bar per day', heights.length, 5);
 check('the busiest day is full height', Math.max(...heights), 100);
@@ -563,9 +564,9 @@ check('empty days are zero height', heights[0], 0);
 check('a small day still clears the visibility floor', heights[1] >= 12, true);
 check('bars are proportional to their own max', heights[4], 50);
 check('empty series renders the placeholder strip',
-      P.sparkHTML([0, 0, 0], '#5B8CFF').includes('spark-empty'), true);
+      P.sparkHTML([0, 0, 0]).includes('spark-empty'), true);
 check('a missing series is tolerated',
-      P.sparkHTML(undefined, '#5B8CFF').includes('spark-empty'), true);
+      P.sparkHTML(undefined).includes('spark-empty'), true);
 
 console.log('\n--- M6: goal burn-up geometry ---');
 // A 10-day chars goal: start Mar 1, deadline Mar 10 (both ends are reading
@@ -1230,6 +1231,45 @@ check('long histories pool weeks', `${TP.step} ${TP.cols}`, '3 134');
 check('a pooled column is its average week, the last one included', TP.rows[0].cells.map(c => c.level).join(' '), '2 2');
 check('years label the axis', TP.ticks.every(([, l]) => /^\d{4}$/.test(l)) && TP.ticks.length >= 7, true);
 check('nothing read draws nothing', P.timelineModel({ start: null, weeks: 0, rows: [] }, false), null);
+
+// --- history highlights -------------------------------------------------------
+console.log('\n--- history highlights ---');
+const HM = [
+  { date: '2026-12-10', kind: 'hours', count: 1000 },
+  { date: '2026-12-02', kind: 'finish', title: 'fate', display_title: 'Fate／ＵＢＷ', activity_type: 'Reading', series: '' },
+  { date: '2026-11-30', kind: 'start', title: 'v2', display_title: '第二部', activity_type: 'Reading', series: '本好き' },
+  { date: '2026-11-01', kind: 'chars', count: 3 } ];
+const hm = (state, before) => P.historyMoments(HM, state, before).map(m => m.kind).join(' ');
+check('no filter shows them all', hm({}), 'hours finish start chars');
+check('going to November starts at its last day', hm({}, P.historyBefore('2026-11')), 'start chars');
+check('December ends the year', P.historyBefore('2026-12'), '2027-01-01');
+check('a search folds width and case', hm({ query: 'FATE/ubw ' }), 'finish');
+check('and finds a volume by its series', hm({ query: '本好き' }), 'start');
+check('lifetime marks belong to no activity', hm({ activity: 'Reading' }), 'finish start');
+check('marks read as words', HM.filter(m => m.count).map(P.historyMark).join(', '), '1,000 hours, 3 million characters');
+
+// --- lifetime charts with a big library --------------------------------------
+console.log('\n--- streams and speeds with many titles ---');
+// Each title runs three weeks and overlaps only its neighbours either side.
+const manyBands = Array.from({ length: 40 }, (_, i) => ({ title: `Title ${i}`,
+  values: Array.from({ length: 42 }, (_, w) => w >= i && w < i + 3 ? 10 : 0) })).concat({ title: 'Other', values: Array(42).fill(1) });
+const SC = P.streamColors(manyBands), keyN = P.STREAM_PALETTE.length;
+check('every title the key opens with has its own colour', new Set(SC.slice(0, keyN)).size, keyN);
+check('past that no band matches the one below it', SC.every((c, i) => i === 0 || c !== SC[i - 1]), true);
+check('titles read in the same weeks differ too', SC.slice(0, 40).every((c, i) => i < 2 || c !== SC[i - 2]), true);
+check('Other stays neutral', SC[40], P.CT.muted);
+check('and is no real title\'s colour', SC.indexOf(SC[40]), 40);
+const spd = (title, days, min, max) => ({ title, display_title: title, days, min, q1: min, median: (min + max) / 2, q3: max, max, mean: 0 });
+const lots = Array.from({ length: 30 }, (_, i) => spd(`S${i}`, i === 2 ? 99 : i + 5, 3000 + i * 100, 9000 + i * 100));
+const SM = P.speedModel(lots, false);
+check('a long library shows the 20 read on the most days', SM.rows.length, 20);
+check('in the order they came, slowest first', SM.rows.slice(0, 2).map(x => x.title).join(' '), 'S2 S11');
+check('show all shows all', P.speedModel(lots, true).rows.length, 30);
+check('the axis holds every shown day', SM.rows.every(x => x.min >= SM.from && x.max <= SM.to), true);
+check('on whole steps either side of the range (3,200 to 11,900)', SM.ticks.join(' '), '2000 4000 6000 8000 10000 12000');
+check('one flat title still gets an axis', P.speedModel([spd('Flat', 5, 5000, 5000)], false).ticks.length >= 2, true);
+check('no titles, no chart', P.speedModel([], false), null);
+check('long names are clipped by character, not byte', P.clipText('𠮟られる夜', 3), '𠮟ら…');
 
 // --- the Wrapped card and its saved picture share one model ------------------
 console.log('\n--- Wrapped card ---');

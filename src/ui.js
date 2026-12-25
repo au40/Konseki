@@ -133,8 +133,14 @@ function ctAlpha(hex, a) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
-Chart.defaults.font.family = "'Segoe UI', system-ui, sans-serif";
+Chart.defaults.font.family = '"Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", system-ui, sans-serif';
 Chart.defaults.font.size   = 11;
+// No vertical gridlines on category axes (the bars mark their own columns), and
+// room between axis labels so long ones thin out instead of running together.
+if (Chart.defaults.scales) {
+  Chart.defaults.scales.category.grid = { ...Chart.defaults.scales.category.grid, display: false };
+  Chart.defaults.scale.ticks.autoSkipPadding = 14;
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 function fmtTime(s) {
@@ -155,6 +161,15 @@ function fmtChars(n) {
   if (n >= 1000)      return `${(n/1000).toFixed(1)}k`;
   return String(n);
 }
+// Tick spacing for an axis in minutes: whole steps people count in (5m … 1h, 2h),
+// about five to an axis. Chart.js's own steps are round in minutes, which reads
+// as 50m, 1h 40m, 2h 30m once written as time.
+function minuteStep(maxMins) {
+  return [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360].find(s => maxMins / s <= 6) || 720;
+}
+// A line icon from the sprite at the top of ui.html.
+function icon(name) { return `<svg class="ico" aria-hidden="true"><use href="#i-${name}"/></svg>`; }
+
 // ── Stat-card hover ────────────────────────────────────────────────────────
 // The big stat-card values are abbreviated for space ("123.4k", "12h 30m");
 // hovering the card shows the same figure unabbreviated. Display only — each
@@ -224,7 +239,7 @@ function escHtml(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 function srcLabel(s) {
-  return {gsm:'Game',anki:'Anki',ttu:'Book',ttsureader:'Book',manual:'Manual',manual_media:'Manual',csv:'Import'}[s?.toLowerCase()] || (s||'').toUpperCase();
+  return {gsm:'Game',anki:'Anki',ttu:'Book',ttsureader:'Book',manual:'Manual',manual_media:'Manual',csv:'Import',youtube:'YouTube',mangawari:'Manga'}[s?.toLowerCase()] || (s||'').toUpperCase();
 }
 function acolor(t) { return ACOLORS[t] || '#6B6B8A'; }
 function mediaNoun(d) {
@@ -261,12 +276,40 @@ function dateFromISO(s) {
   return new Date(y, m - 1, d);
 }
 
-function mediaIcon(source, atype) {
-  if (source === 'gsm') return '🎮';
-  if (atype === 'Listening') return '🎵';
-  if (atype === 'Speaking') return '🎙';
-  if (atype === 'Vocabulary') return '📝';
-  return '📖';
+// "Dec 23", with the year once it isn't this one.
+function fmtDay(iso) {
+  return fmtShortDate(iso) + (iso.slice(0, 4) !== today().slice(0, 4) ? `, ${iso.slice(0, 4)}` : '');
+}
+// "Dec 2026", from a month or any day in it.
+function fmtMonth(iso) { return `${fmtShortDate(iso + '-01').split(' ')[0]} ${iso.slice(0, 4)}`; }
+
+// ── Covers for titles without art ──────────────────────────────────────────
+// Drawn as a cloth-bound book with the title on a vertical paper slip (see
+// .book-cover in ui.css). Traditional dye colours: indigo, moss, persimmon,
+// grape, slate, mustard, madder. Like the activity palette these are identity,
+// not theme, so a title keeps its cloth in both modes; all are dark enough to
+// carry the slip and the card's white footer.
+const BINDINGS = ['#2C3E5E', '#3F4F39', '#74452F', '#523A58', '#3E484F', '#6B5628', '#6A3038'];
+function bindingColor(title) { return BINDINGS[paletteIndex(String(title || ''), BINDINGS.length)]; }
+// Slip type size (in % of the cover's width) by title length: one column up to
+// seven characters, then more columns, then smaller type.
+function slipSize(title) {
+  const n = [...title].length;
+  return n <= 5 ? 13 : n === 6 ? 12 : n === 7 ? 10.5 : n <= 12 ? 12 : n <= 28 ? 10.5 : n <= 45 ? 8 : 6.5;
+}
+// `title` picks the cloth and stays put when a title is renamed; `shown` is the
+// name on the slip.
+function bookCoverHTML(title, shown) {
+  const name = String(shown || title || 'Untitled');
+  return `<div class="book-cover" style="--cloth:${bindingColor(title)}">` +
+         `<span class="book-slip" style="--slip:${slipSize(name)}cqw">${escHtml(name)}</span></div>`;
+}
+
+// The same book at list size: its cloth and the title's first character.
+function thumbHTML(title, shown, image) {
+  return image
+    ? `<img class="ml-thumb" src="${image}" alt="" loading="lazy" draggable="false">`
+    : `<span class="ml-thumb" style="background:${bindingColor(title)}">${escHtml([...String(shown || '')][0] || '?')}</span>`;
 }
 
 // ── Navigation ─────────────────────────────────────────────────────────────
@@ -287,8 +330,11 @@ function navigate(page) {
     clearSetupFeedback();
   }
   if (currentPage === 'dev' && page !== 'dev') stopDevLogPoll();
-  document.querySelectorAll('.nav-item').forEach(el =>
-    el.classList.toggle('active', el.dataset.page === page));
+  document.querySelectorAll('.nav-item').forEach(el => {
+    const on = el.dataset.page === page;
+    el.classList.toggle('active', on);
+    if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
+  });
   document.querySelectorAll('.page').forEach(el =>
     el.classList.toggle('active', el.id === `page-${page}`));
   currentPage = page;
@@ -298,7 +344,7 @@ function navigate(page) {
 async function loadPage(page) {
   if      (page === 'dashboard') await loadDashboard();
   else if (page === 'log')       await buildLogPage();
-  else if (page === 'history')   await loadHistory();
+  else if (page === 'history')   await openHistory();
   else if (page === 'stats')     await loadStats(currentRange);
   else if (page === 'goals')     await loadGoals();
   else if (page === 'media')     {
@@ -315,7 +361,8 @@ async function loadPage(page) {
 // ── Dashboard ──────────────────────────────────────────────────────────────
 async function loadDashboard() {
   const d = await window.pywebview.api.get_dashboard();
-  document.getElementById('today-date').textContent = today();
+  document.getElementById('today-date').textContent =
+    dateFromISO(today()).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
   const todaySec = d.today.reduce((a,r) => a + r.seconds, 0);
   // chars_counted === false marks a title the user flagged as having
@@ -343,7 +390,7 @@ async function loadDashboard() {
   const list = document.getElementById('today-sessions');
   list.innerHTML = '';
   if (!d.today.length) {
-    list.innerHTML = '<p class="empty-msg">No sessions yet today. Use Log entry, pull from GSM, or drop a session file.</p>';
+    list.innerHTML = '<p class="empty-msg">Nothing logged yet today. Add a session with Log, or pull from GSM in the sidebar.</p>';
   } else {
     const grouped = [];
     const seen = {};
@@ -357,7 +404,7 @@ async function loadDashboard() {
       }
     });
     grouped.forEach(group => list.appendChild(
-      group.length === 1 ? makeSessionRow(group[0]) : makeGroupedSessionRow(group)
+      group.length === 1 ? makeSessionRow(group[0], today()) : makeGroupedSessionRow(group, today())
     ));
   }
 
@@ -368,7 +415,8 @@ async function loadDashboard() {
     const pct = Math.min(r.seconds / maxSec * 100, 100);
     bars.innerHTML += `
       <div class="mini-bar">
-        <span class="mini-bar-label">${r.date.slice(5)}</span>
+        <span class="mini-bar-label" title="${fmtDay(r.date)}">${r.date === today() ? 'Today'
+          : dateFromISO(r.date).toLocaleDateString(undefined, { weekday: 'short' })}</span>
         <div class="mini-bar-track"><div class="mini-bar-fill" style="width:${pct}%"></div></div>
         <span class="mini-bar-time">${fmtTime(r.seconds)}</span>
       </div>`;
@@ -542,14 +590,14 @@ async function changeDashHeatmapYear(delta) {
   await refreshDashHeatmap();
 }
 
-// Edit chip on GSM rows → opens the combined adjust modal: subtract dead/AFK time
+// Edit button on GSM rows → opens the combined adjust modal: subtract dead/AFK time
 // (per display date) and/or roll part of the entry to the previous logical day
 // (per real source date). Wired via a closure so titles with quotes can't break an
 // inline onclick. allowRollover is false for grouped rows, whose merged sessions
 // have no single source date for a rollover.
 function editTimeBtnHtml(s) {
   return (s.source === 'gsm' && s.game_id)
-    ? `<button class="btn edit-time-btn" title="Adjust this entry (subtract time / rollover)">✎</button>`
+    ? `<button class="icon-btn edit-time-btn" title="Correct time or rollover" aria-label="Correct time or rollover">${icon('edit')}</button>`
     : '';
 }
 function wireEditTimeBtn(el, s, allowRollover = true) {
@@ -560,11 +608,11 @@ function wireEditTimeBtn(el, s, allowRollover = true) {
 }
 
 // Edit pencil shown only on manual rows with a real id (phantom rollover rows have
-// id=null). Reuses the games' edit-pencil chip styling; a row is either GSM or
+// id=null). Same button as the games' pencil; a row is either GSM or
 // manual, never both, so the two pencils never collide.
 function editLogBtnHtml(s) {
   return ((s.source === 'manual' || s.source === 'manual_media') && s.id)
-    ? `<button class="btn edit-time-btn edit-log-btn" title="Edit this log entry">✎</button>`
+    ? `<button class="icon-btn edit-time-btn edit-log-btn" title="Edit entry" aria-label="Edit entry">${icon('edit')}</button>`
     : '';
 }
 function wireEditLogBtn(el, s) {
@@ -580,7 +628,7 @@ function wireEditLogBtn(el, s) {
 // render nothing.
 function charsExcludedBadgeHtml(counted) {
   return counted === false
-    ? `<span class="session-chars" style="color:var(--text-muted)" ` +
+    ? `<span class="session-chars" style="color:var(--dim)" ` +
       `title="Characters for this title are excluded from your totals and reading speed">not counted</span>`
     : '';
 }
@@ -594,7 +642,17 @@ function timeExcludedBadgeHtml(counted) {
     : '';
 }
 
-function makeSessionRow(s) {
+// The line under a session's title. `shownDate` is the date the list is already
+// under; a row on that date doesn't repeat it, one that differs says so (during
+// the rollover window the dashboard's day holds rows from two calendar dates).
+function sessionMeta(s, shownDate, count = 1) {
+  const date = s.date || today();
+  return [srcLabel(s.source), s.activity_type,
+          count > 1 ? `${count} sessions` : '',
+          date === shownDate ? '' : fmtDay(date)].filter(Boolean).map(escHtml).join(' · ');
+}
+
+function makeSessionRow(s, shownDate) {
   const color  = acolor(s.activity_type);
   // Signed: a negative overlay reads "−Nm dead time", a positive one "+Nm added".
   const adjM = s.adjust_secs ? Math.round(s.adjust_secs / 60) : 0;
@@ -603,8 +661,8 @@ function makeSessionRow(s) {
   el.innerHTML = `
     <div class="session-badge" style="background:${color}"></div>
     <div class="session-body">
-      <div class="session-title">${s.title || s.activity_type || '—'}</div>
-      <div class="session-meta">${srcLabel(s.source)} · ${s.activity_type || ''} · ${s.date || today()}</div>
+      <div class="session-title">${escHtml(s.title || s.activity_type || '—')}</div>
+      <div class="session-meta">${sessionMeta(s, shownDate)}</div>
     </div>
     <div class="session-right">
       ${s.seconds > 0 ? `<span class="session-time" style="color:${color}">${fmtTime(s.seconds)}</span>` : ''}
@@ -613,16 +671,18 @@ function makeSessionRow(s) {
       ${s.cards   > 0 ? `<span class="session-chars">${fmtChars(s.cards)} cards</span>` : ''}
       ${timeExcludedBadgeHtml(s.time_counted)}
       ${adjM ? `<span class="session-chars" style="color:var(--warn)">${adjM < 0 ? `−${-adjM}m dead time` : `+${adjM}m added`}</span>` : ''}
-      <button class="btn btn-xs btn-danger" onclick="doDeleteSession(${s.id}, this)">✕</button>
-      ${editTimeBtnHtml(s)}
-      ${editLogBtnHtml(s)}
+      <div class="session-actions">
+        ${editTimeBtnHtml(s)}
+        ${editLogBtnHtml(s)}
+        ${s.id ? `<button class="icon-btn danger" title="Delete" aria-label="Delete" onclick="doDeleteSession(${s.id}, this)">${icon('trash')}</button>` : ''}
+      </div>
     </div>`;
   wireEditTimeBtn(el, s);
   wireEditLogBtn(el, s);
   return el;
 }
 
-function makeGroupedSessionRow(sessions) {
+function makeGroupedSessionRow(sessions, shownDate) {
   const s = sessions[0];
   const totalSeconds = sessions.reduce((a, r) => a + r.seconds, 0);
   const totalChars   = sessions.reduce((a, r) => a + r.chars, 0);
@@ -642,9 +702,8 @@ function makeGroupedSessionRow(sessions) {
   el.innerHTML = `
     <div class="session-badge" style="background:${color}"></div>
     <div class="session-body">
-      <div class="session-title">${s.title || s.activity_type || '—'}</div>
-      <div class="session-meta">${srcLabel(s.source)} · ${s.activity_type || ''} · ${s.date || today()}</div>
-      <div class="session-group-count">${sessions.length} sessions</div>
+      <div class="session-title">${escHtml(s.title || s.activity_type || '—')}</div>
+      <div class="session-meta">${sessionMeta(s, shownDate, sessions.length)}</div>
     </div>
     <div class="session-right">
       ${totalSeconds > 0 ? `<span class="session-time" style="color:${color}">${fmtTime(totalSeconds)}</span>` : ''}
@@ -652,8 +711,10 @@ function makeGroupedSessionRow(sessions) {
       ${totalChars   > 0 ? charsExcludedBadgeHtml(s.chars_counted) : ''}
       ${totalCards   > 0 ? `<span class="session-chars">${fmtChars(totalCards)} cards</span>` : ''}
       ${shavedM ? `<span class="session-chars" style="color:var(--warn)">${shavedM < 0 ? `−${-shavedM}m dead time` : `+${shavedM}m added`}</span>` : ''}
-      <button class="btn btn-xs btn-danger" onclick="doDeleteSessionGroup([${ids.join(',')}], this)">✕</button>
-      ${editTimeBtnHtml(s)}
+      <div class="session-actions">
+        ${editTimeBtnHtml(s)}
+        <button class="icon-btn danger" title="Delete" aria-label="Delete" onclick="doDeleteSessionGroup([${ids.join(',')}], this)">${icon('trash')}</button>
+      </div>
     </div>`;
   wireEditTimeBtn(el, s, false);   // grouped: no single source date → subtract-only
   return el;
@@ -755,16 +816,24 @@ async function submitGsmEdit() {
 }
 
 // ── Delete session ─────────────────────────────────────────────────────────
+// Takes History's day along with that day's last row.
+function removeSessionRow(btn) {
+  const row = btn.closest('.session-row'), day = row.closest('.hist-day');
+  row.remove();
+  if (day && !day.querySelector('.session-row')) day.remove();
+}
+
 async function doDeleteSession(id, btn) {
   if (!await showConfirm('Delete this session? This cannot be undone.')) return;
   btn.disabled = true;
   const r = await window.pywebview.api.delete_session(id);
   if (r.ok) {
-    btn.closest('.session-row').remove();
+    removeSessionRow(btn);
     statsCache = {};
     setStatus('Session deleted');
     refreshDayView();
     if (currentPage === 'dashboard') loadDashboard();
+    else if (currentPage === 'history') loadHistory();
   } else {
     btn.disabled = false;
   }
@@ -777,7 +846,7 @@ async function doDeleteSessionGroup(ids, btn) {
     const r = await window.pywebview.api.delete_session(id);
     if (!r.ok) { btn.disabled = false; return; }
   }
-  btn.closest('.session-row').remove();
+  removeSessionRow(btn);
   statsCache = {};
   setStatus(ids.length > 1 ? `${ids.length} sessions deleted` : 'Session deleted');
   if (currentPage === 'dashboard') loadDashboard();
@@ -888,7 +957,7 @@ function renderHeatmap(containerId, data, maxDays, showLabels, yearMode) {
         html += '<div class="heatmap-cell" style="background:transparent"></div>';
       } else {
         const color = heatmapColor(day.secs);
-        const tip   = `${day.date}  ${fmtTime(day.secs)}`;
+        const tip   = `${fmtDay(day.date)}: ${fmtTime(day.secs)}`;
         html += `<div class="heatmap-cell" data-date="${day.date}" style="background:${color}" title="${tip}"></div>`;
       }
     });
@@ -979,7 +1048,7 @@ function renderDayView(d) {
     list.innerHTML = `<p class="empty-msg">${escHtml(d.error || 'Nothing logged this day.')}</p>`;
     return;
   }
-  d.sessions.forEach(s => list.appendChild(makeSessionRow(s)));
+  d.sessions.forEach(s => list.appendChild(makeSessionRow(s, d.date)));
 }
 
 // A confirm or edit dialog opened from a row sits on top and owns the keys.
@@ -1000,7 +1069,7 @@ async function doPullGSM() {
   btn.disabled = true; label.textContent = 'Pulling…'; btn.classList.add('busy');
   const url = document.getElementById('gsm-url')?.value || null;
   const r   = await window.pywebview.api.pull_gsm(url);
-  btn.disabled = false; label.textContent = '↻ Pull GSM now'; btn.classList.remove('busy');
+  btn.disabled = false; label.textContent = 'Pull GSM'; btn.classList.remove('busy');
   if (r.ok) {
     const parts = [`${fmtChars(r.chars)} chars`];
     if (r.speed > 0 && r.chars > 0)  parts.push(`${fmtChars(Math.round(r.speed))}/hr`);
@@ -1039,7 +1108,7 @@ async function buildLogPage() {
   const add = document.createElement('button');
   add.type = 'button';
   add.className = 'act-chip add';
-  add.textContent = '＋';
+  add.innerHTML = icon('plus');
   add.title = 'Add or remove categories in Settings';
   add.onclick = openCategorySettings;
   pills.appendChild(add);
@@ -2223,14 +2292,241 @@ function showTtsuResult(r) {
 }
 
 // ── History ────────────────────────────────────────────────────────────────
+// Every day there is, newest first, loaded as you scroll; or Highlights, the
+// same months cut down to what was started, finished and passed. A day's rows and
+// figures are the day view's own (db.py get_history_days); nothing is summed here.
+const HIST_PAGE = 21;      // days a time
+const histState = { view: 'all', query: '', activity: '', month: '' };
+let histIndex   = { months: [], moments: [], activities: [] };
+let histDays    = [];      // loaded so far
+let histMore    = false;
+let histLoading = false;
+let histGen     = 0;       // a reply that a newer search has overtaken is dropped
+let histCovers  = null;    // title -> cover art, fetched when Highlights first opens
+let histWatch   = null;    // loads more as the end comes near
+let histTyping  = null;
+
+// Opening the page starts over; loadHistory alone refreshes it where it stands,
+// which is what an edit, a delete or a new session wants.
+async function openHistory() {
+  Object.assign(histState, { view: 'all', query: '', activity: '', month: '' });
+  document.getElementById('hist-query').value = '';
+  histDays = []; histCovers = null;
+  document.querySelector('.content').scrollTop = 0;
+  await loadHistory();
+}
+
+function setHistory(change) {
+  Object.assign(histState, change);
+  histDays = [];
+  document.querySelector('.content').scrollTop = 0;
+  return loadHistory();
+}
+
+function onHistoryQuery(q) {
+  clearTimeout(histTyping);
+  histTyping = setTimeout(() => setHistory({ query: q.trim() }), 200);
+}
+
+// Going to a month means starting from its last day.
+function historyBefore(month) {
+  if (!month) return null;
+  const [y, m] = month.split('-').map(Number);
+  return isoDateFromObj(new Date(y, m, 1));
+}
+
 async function loadHistory() {
-  const sessions = await window.pywebview.api.get_history();
-  const list     = document.getElementById('history-list');
-  list.innerHTML = '';
-  if (!sessions.length) {
-    list.innerHTML = '<p class="empty-msg">No sessions yet.</p>'; return;
+  const gen = ++histGen, api = window.pywebview.api;
+  const [index, page] = await Promise.all([
+    api.get_history_index(),
+    api.get_history_page(historyBefore(histState.month), Math.max(HIST_PAGE, histDays.length), histState.query, histState.activity),
+  ]);
+  if (gen !== histGen) return;
+  histIndex = index; histDays = page.days; histMore = page.more;
+  syncHistoryTools();
+  renderHistory();
+  if (histState.view === 'highlights' && !histCovers) {
+    const media = await api.get_media();
+    histCovers = new Map((media || []).filter(m => m.image).map(m => [m.title, m.image]));
+    if (histState.view === 'highlights') renderHistory();
   }
-  sessions.forEach(s => list.appendChild(makeSessionRow(s)));
+}
+
+async function moreHistory() {
+  if (!histMore || histLoading || !histDays.length) return;
+  const gen = histGen;
+  histLoading = true;
+  try {
+    const page = await window.pywebview.api.get_history_page(
+      histDays[histDays.length - 1].date, HIST_PAGE, histState.query, histState.activity);
+    if (gen !== histGen) return;
+    histDays = histDays.concat(page.days); histMore = page.more;
+    appendHistoryDays(page.days);
+  } finally {
+    histLoading = false;
+    syncHistoryMore();
+  }
+}
+
+function syncHistoryTools() {
+  document.querySelectorAll('#hist-view-seg .seg-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.view === histState.view));
+  const act = document.getElementById('hist-activity');
+  act.innerHTML = '<option value="">All activities</option>' +
+    histIndex.activities.map(a => `<option value="${escHtml(a)}">${escHtml(a)}</option>`).join('');
+  act.value = histState.activity;
+  const years = new Map();
+  histIndex.months.forEach(m => {
+    const y = m.key.slice(0, 4);
+    years.set(y, (years.get(y) || '') + `<option value="${m.key}">${wrPeriodLabel(m.key)}</option>`);
+  });
+  const month = document.getElementById('hist-month');
+  month.innerHTML = '<option value="">Latest</option>' +
+    [...years].map(([y, opts]) => `<optgroup label="${y}">${opts}</optgroup>`).join('');
+  month.value = histState.month;
+  const first = histIndex.months[histIndex.months.length - 1];
+  document.getElementById('hist-since').textContent = first ? `Since ${wrPeriodLabel(first.key)}` : '';
+}
+
+function syncHistoryMore() {
+  const btn = document.getElementById('hist-more');
+  btn.style.display = histState.view === 'all' && histMore ? '' : 'none';
+  if (!histWatch) {
+    histWatch = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) moreHistory(); },
+      { root: document.querySelector('.content'), rootMargin: '700px 0px' });
+  }
+  histWatch.disconnect();          // observing afresh reports again if it's still in range
+  if (btn.style.display === '') histWatch.observe(btn);
+}
+
+// Pure: the moments a search, an activity or a month leaves. The lifetime marks
+// belong to no title, so any filter but the month drops them.
+function historyMoments(moments, { query = '', activity = '' }, before) {
+  const key = s => String(s || '').normalize('NFKC').toLowerCase().trim();
+  const q = key(query);
+  return moments.filter(m => (!before || m.date < before)
+    && (!activity || m.activity_type === activity)
+    && (!q || [m.title, m.display_title, m.series].some(n => key(n).includes(q))));
+}
+
+// "1,000 hours", "3 million characters"
+function historyMark(m) {
+  return m.kind === 'hours' ? `${m.count.toLocaleString()} hours` : `${m.count.toLocaleString()} million characters`;
+}
+
+function renderHistory() {
+  const list = document.getElementById('history-list'), scroller = document.querySelector('.content');
+  const top  = scroller.scrollTop;
+  const found = histState.query || histState.activity;
+  list.innerHTML = '';
+  if (histState.view === 'highlights') renderHighlights(list);
+  else appendHistoryDays(histDays);
+  if (!list.children.length) {
+    list.innerHTML = found
+      ? `<div class="empty-lead"><b>Nothing found</b><p>No ${histState.view === 'highlights' ? 'highlights' : 'sessions'} match${
+          histState.query ? ` “${escHtml(histState.query)}”` : ''}${histState.activity ? ` under ${escHtml(histState.activity)}` : ''}.</p>
+         <button class="btn btn-outline btn-sm" onclick="clearHistorySearch()">Clear search</button></div>`
+      : histIndex.months.length
+        ? '<div class="empty-lead"><b>No highlights yet</b><p>Titles you start and finish show up here, along with every 100 hours and every million characters.</p></div>'
+        : '<div class="empty-lead"><b>Nothing here yet</b><p>Log a session, or pull from GSM in the sidebar, and it starts here.</p></div>';
+  }
+  scroller.scrollTop = top;
+  syncHistoryMore();
+}
+
+function clearHistorySearch() {
+  document.getElementById('hist-query').value = '';
+  setHistory({ query: '', activity: '' });
+}
+
+// The section a day belongs in, opened under its month's heading when it's the
+// first. The heading's figures are the whole month's, however much is loaded, so
+// they'd be wrong over a search and are left off.
+function historyMonth(key) {
+  const list = document.getElementById('history-list');
+  const last = list.lastElementChild;
+  if (last && last.dataset.month === key) return last.querySelector('.hist-month-body');
+  const m = histIndex.months.find(x => x.key === key);
+  const figs = !m || histState.query || histState.activity ? '' : `
+      <div class="hist-figs">
+        ${m.secs  > 0 ? `<span>${fmtTime(m.secs)}</span>` : ''}
+        ${m.chars > 0 ? `<span>${fmtChars(m.chars)} characters</span>` : ''}
+        <span>${m.days} day${m.days === 1 ? '' : 's'}</span>
+      </div>`;
+  const el = document.createElement('section');
+  el.className = 'hist-month';
+  el.dataset.month = key;
+  el.innerHTML = `<div class="hist-month-head"><h2>${wrPeriodLabel(key)}</h2>${figs}</div><div class="hist-month-body"></div>`;
+  list.appendChild(el);
+  return el.querySelector('.hist-month-body');
+}
+
+function appendHistoryDays(days) {
+  const filtered = !!(histState.query || histState.activity);
+  const on = new Map();
+  histIndex.moments.forEach(m => on.set(m.date, (on.get(m.date) || []).concat(m)));
+  days.forEach(d => {
+    const moments = on.get(d.date) || [];
+    const day = dateFromISO(d.date);
+    const name = d.date === today() ? 'Today' : d.date === isoShiftDay(today(), -1) ? 'Yesterday'
+               : day.toLocaleDateString(undefined, { weekday: 'long' });
+    const el = document.createElement('section');
+    el.className = 'hist-day';
+    el.innerHTML = `
+      <div class="hist-when">
+        <h3 aria-label="${escHtml(wrLongDate(d.date))}"><b>${day.getDate()}</b>${name}</h3>
+        ${filtered ? '' : `<div class="hist-sums">
+          ${d.secs  > 0 ? `<div>${fmtTime(d.secs)}</div>` : ''}
+          ${d.chars > 0 ? `<div>${fmtChars(d.chars)} chars</div>` : ''}
+          ${moments.filter(m => !m.title).map(m => `<div class="hist-mark">${historyMark(m)}</div>`).join('')}
+        </div>`}
+      </div>
+      <div class="session-list"></div>`;
+    const rows = el.querySelector('.session-list');
+    const tags = new Map(moments.filter(m => m.title).map(m => [m.title, m.kind]));
+    d.sessions.forEach(s => {
+      const row = makeSessionRow(s, d.date), title = row.querySelector('.session-title');
+      if (s.has_page) {
+        const b = document.createElement('button');
+        b.className = 'session-title is-link';
+        b.textContent = title.textContent;
+        b.onclick = () => openTitleFromStats(s.raw_title);
+        title.replaceWith(b);
+      }
+      if (tags.has(s.raw_title)) {
+        row.querySelector('.session-meta').insertAdjacentHTML('beforebegin',
+          `<span class="hist-tag is-${tags.get(s.raw_title)}">${tags.get(s.raw_title) === 'finish' ? 'Finished' : 'Started'}</span>`);
+        tags.delete(s.raw_title);      // once, on the day's first row of it
+      }
+      rows.appendChild(row);
+    });
+    historyMonth(d.date.slice(0, 7)).appendChild(el);
+  });
+}
+
+function renderHighlights(list) {
+  historyMoments(histIndex.moments, histState, historyBefore(histState.month)).forEach(m => {
+    const body = historyMonth(m.date.slice(0, 7));
+    if (!body.firstElementChild) body.innerHTML = '<div class="hist-moments"></div>';
+    const time = m.secs > 0 ? fmtTime(m.secs) : '';
+    const what = !m.title        ? 'All time'
+               : m.kind === 'start' ? 'Started'
+               : `<em>Finished</em> ${m.days === 1 ? `in one day${time ? `, ${time}` : ''}` : `${time ? `in ${time} ` : ''}over ${m.days} days`}`;
+    const row = document.createElement('div');
+    row.className = 'hist-moment';
+    row.innerHTML = `
+      <span class="hist-mdate">${fmtShortDate(m.date)}</span>
+      ${m.title ? thumbHTML(m.title, m.display_title, histCovers && histCovers.get(m.title))
+                : `<span class="ml-thumb is-mark">${icon('flag')}</span>`}
+      <div class="hist-mtext">
+        ${m.title ? `<button class="session-title is-link">${escHtml(m.display_title)}</button>`
+                  : `<div class="session-title">${historyMark(m)}</div>`}
+        <div class="session-meta">${what}</div>
+      </div>
+      <span class="hist-mfig">${m.chars > 0 ? `${fmtChars(m.chars)} chars` : ''}</span>`;
+    if (m.title) row.querySelector('button').onclick = () => openTitleFromStats(m.title);
+    body.firstElementChild.appendChild(row);
+  });
 }
 
 // ── Stats helpers ──────────────────────────────────────────────────────────
@@ -2514,9 +2810,9 @@ function renderStats(d) {
   setDeltaChip('sc-cph-delta',   d.chars_per_hour,  prevCph,      rl);
   document.getElementById('sc-streak').textContent     = `${d.cur_streak}d`;
   document.getElementById('es-best-day').textContent   = fmtTime(d.best_day_secs);
-  document.getElementById('es-best-day-date').textContent  = d.best_day_date || '—';
+  document.getElementById('es-best-day-date').textContent  = d.best_day_date ? fmtDay(d.best_day_date) : '—';
   document.getElementById('es-best-week').textContent  = fmtTime(d.best_week_secs);
-  document.getElementById('es-best-week-date').textContent = d.best_week_start ? `w/o ${d.best_week_start}` : '—';
+  document.getElementById('es-best-week-date').textContent = d.best_week_start ? `week of ${fmtDay(d.best_week_start)}` : '—';
   document.getElementById('sc-avg').textContent        = fmtTime(d.avg_secs);
   document.getElementById('es-consistency').textContent    = `${fmtPct(d.consistency_pct)}%`;
   document.getElementById('es-consistency-sub').textContent = d.active_days ? `${d.active_days}/${d.window_days}d active` : '';
@@ -2555,10 +2851,10 @@ function renderStats(d) {
       `${cardsPH} cards/hour — ${(3600 / cardsPH).toFixed(1)} seconds per card`);
   }
   // Preset range: park the brush handles at the edges (full span, no dimming)
-  // and restore the streak card to its live "Current Streak" meaning.
+  // and restore the streak card to its live "Current streak" meaning.
   selStartDay = 0; selEndDay = Infinity;
   document.getElementById('daily-brush')?.classList.remove('active');
-  setStreakLabel('Current Streak');
+  setStreakLabel('Current streak');
   renderDailyChart(d.daily);
   renderDowChart(d.daily);
   renderDonutChart(d.activity);
@@ -2925,7 +3221,7 @@ function renderDailyChart(daily) {
       interaction: doSplit ? { mode: 'index', intersect: false } : undefined,
       plugins: {
         legend: { display: doSplit, position: 'bottom',
-                  labels: { color:CT.dim, boxWidth:12, boxHeight:12, usePointStyle:true } },
+                  labels: { color:CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle:true } },
         tooltip: {
           filter: tipSplit?.filter,
           callbacks: {
@@ -2940,7 +3236,11 @@ function renderDailyChart(daily) {
         // Ticks drop the tooltip's " chars" suffix: "100.0k chars" overflows the
         // pinned 62px axis and clips its leading digit. Same bare fmtChars the
         // cumulative and speed views already use on this axis.
-        y: { stacked: doSplit, grid:{color:CT.grid}, ticks:{color:CT.dim, callback: v => isChars ? fmtChars(v) : fmt(v)}, afterFit: s => { s.width = 62; } },
+        y: { stacked: doSplit, grid:{color:CT.grid},
+             ticks: { color: CT.dim,
+                      stepSize: isChars || isHours ? undefined : minuteStep(Math.max(...values, 1)),
+                      callback: (v, i, t) => isChars ? fmtChars(v) : isHours ? fmtTick(v, t, 'h') : fmtHourTick(v / 60) },
+             afterFit: s => { s.width = 62; } },
       }
     }
   });
@@ -3069,7 +3369,7 @@ function renderDailySpeedChart(bucket) {
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { display: showRolling, position: 'bottom',
-                  labels: { color:CT.dim, boxWidth:12, boxHeight:12, usePointStyle:true } },
+                  labels: { color:CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle:true } },
         tooltip: { callbacks: {
           title: c => labels[c[0].dataIndex],
           label: c => c.raw != null ? `${c.dataset.label}: ${fmtChars(Math.round(c.raw))}/h` : '',
@@ -3100,7 +3400,7 @@ function renderDowChart(daily) {
     : [{ label: 'Time', data: values, backgroundColor: CT.accent,
          borderRadius: 3, borderSkipped: false }];
 
-  reserveLegendRoom('chart-dow', 'dow', 180, splitByActivity);
+  reserveLegendRoom('chart-dow', 'dow', 220, splitByActivity);
   upsertChart('dow', 'chart-dow', {
     type: 'bar',
     data: { labels, datasets },
@@ -3109,7 +3409,7 @@ function renderDowChart(daily) {
       interaction: splitByActivity ? { mode: 'index', intersect: false } : undefined,
       plugins: {
         legend: { display: splitByActivity, position: 'bottom',
-                  labels: { color:CT.dim, boxWidth:12, boxHeight:12, usePointStyle:true } },
+                  labels: { color:CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle:true } },
         tooltip: { callbacks: {
           title: c => labels[c[0].dataIndex],
           label: splitByActivity
@@ -3122,7 +3422,7 @@ function renderDowChart(daily) {
       },
       scales: {
         x: { stacked: splitByActivity, grid:{color:CT.grid}, ticks:{color:CT.dim,maxRotation:0,autoSkip:true,maxTicksLimit:14} },
-        y: { stacked: splitByActivity, grid:{color:CT.grid}, ticks:{color:CT.dim, callback: v => `${v.toFixed(1)}h`}, afterFit: s => { s.width = 62; } },
+        y: { stacked: splitByActivity, grid:{color:CT.grid}, ticks:{color:CT.dim, callback: (v, i, t) => fmtTick(v, t, 'h')}, afterFit: s => { s.width = 62; } },
       }
     }
   });
@@ -3147,7 +3447,7 @@ function renderDonutChart(activity) {
     options: {
       responsive: true, maintainAspectRatio: false, animation: CHART_ANIM, cutout: '60%',
       plugins: {
-        legend: { position:'bottom', labels:{color:CT.dim,padding:10,boxWidth:12,boxHeight:12,usePointStyle:true} },
+        legend: { position:'bottom', labels:{color:CT.dim,padding:10,boxWidth: 6, boxHeight: 6,usePointStyle:true} },
         tooltip: { callbacks: {
           // Chart.js blanks the title for doughnuts; name the slice there so the
           // swatch line can carry just the figures.
@@ -3282,71 +3582,139 @@ async function setBlockSize(h) {
 // #10 — stacked area of characters per title per week. Chart.js has no true
 // streamgraph (wiggle baseline) and vendoring a plugin for one chart isn't worth
 // it; a stacked area answers the same question and reads more cleanly anyway.
-// Titles use the same stable hash colors as the speed box plots, so a title is
-// the same color here as it is there.
-function renderStreamsChart(s) {
-  if (!s.dates.length) { destroyChart('streams'); setChartEmpty('chart-streams', 'No reading yet'); return; }
-  const labels = s.dates.map(d => d.slice(2).replace(/-/g, '/'));
-  // Bands are stacked adjacently, so two neighbours sharing a color is worse
-  // than a title changing color between views. Start from the stable title hash
-  // and walk forward only when it would collide with the band below.
-  let prev = null;
-  const datasets = s.series.map(x => {
-    // "Other" is a residual bucket, not a title — keep it neutral so it never
-    // looks like one of the named bands. STREAM_PALETTE therefore drops the grey
-    // that CAT_PALETTE carries, or a real title could hash onto a shade that
-    // reads as the residual.
-    let color;
-    if (x.title === 'Other') {
-      color = CT.dim;
-    } else {
-      const start = paletteIndex(x.title, STREAM_PALETTE.length);
-      color = STREAM_PALETTE[start];
-      for (let i = 0; i < STREAM_PALETTE.length && color === prev; i++) {
-        color = STREAM_PALETTE[(start + i + 1) % STREAM_PALETTE.length];
-      }
-    }
-    prev = color;
-    return {
-      label: x.display_title,
-      data: x.values,
-      borderColor: color,
-      // Solid, not translucent. Stacked bands don't overlap, so transparency
-      // bought nothing — and it made the legend lie: the swatch carries a
-      // full-opacity 1px border ring that dominates a 12px box, so the key read
-      // vivid while the band read dusty. Solid makes swatch and band identical.
-      backgroundColor: color,
-      borderWidth: 1,
-      pointRadius: 0,
-      pointHoverRadius: 4,
-      fill: true,
-      tension: 0.3,
-    };
+//
+// The key is HTML under the chart, not Chart.js's own legend: that one is drawn
+// inside the canvas, so a few dozen long titles squeezed the plot flat and the
+// ones that still didn't fit were dropped without a word.
+const STREAM_KEY  = STREAM_PALETTE.length;   // titles in the key before "N more"
+let streamKeyAll  = false;
+const streamHidden = new Set();              // titles clicked off in the key
+let titleColors   = new Map();               // title -> its band's colour, for the speed rows
+
+// Pure: a colour per band. Bands come biggest first, and the ones the key opens
+// with each get a colour of their own. Past that colours have to repeat, so a
+// title takes the one shared with the fewest weeks of titles read alongside it,
+// and never its neighbour's. Ties go by the title's hash, so a title mostly keeps
+// its colour as the ranking shifts. "Other" is a residual, not a title, and stays
+// neutral.
+function streamColors(series) {
+  const n = STREAM_PALETTE.length, out = [];
+  const shared = (a, b) => a.values.reduce((w, v, i) => w + (v > 0 && b.values[i] > 0 ? 1 : 0), 0);
+  series.forEach((x, k) => {
+    if (x.title === 'Other') { out.push(CT.muted); return; }
+    const cost = c => out.reduce((sum, o, i) => o !== c ? sum
+      : k < n || i === k - 1 ? Infinity : sum + shared(x, series[i]), 0);
+    const start = paletteIndex(x.title, n);
+    const inOrder = STREAM_PALETTE.map((_, i) => STREAM_PALETTE[(start + i) % n]);
+    out.push(inOrder.reduce((best, c) => cost(c) < cost(best) ? c : best));
   });
-  reserveLegendRoom('chart-streams', 'streams', 220, true);
+  return out;
+}
+
+function clipText(s, n) {
+  const c = [...String(s)];
+  return c.length > n ? c.slice(0, n - 1).join('') + '…' : c.join('');
+}
+
+function renderStreamsChart(s) {
+  const key = document.getElementById('streams-key');
+  if (!s.dates.length) {
+    destroyChart('streams');
+    setChartEmpty('chart-streams', 'No reading yet');
+    key.innerHTML = '';
+    return;
+  }
+  const colors = streamColors(s.series);
+  titleColors  = new Map(s.series.map((x, k) => [x.title, colors[k]]));
+  const long   = s.dates.length > 60;
+  const datasets = s.series.map((x, k) => ({
+    label: x.display_title,
+    data: x.values,
+    hidden: streamHidden.has(x.title),
+    // Solid and without an outline: a line would trace every band across the
+    // weeks it's empty, dozens of them on top of each other.
+    backgroundColor: colors[k], borderWidth: 0,
+    pointBackgroundColor: colors[k], pointRadius: 0,
+    pointHoverRadius: c => c.raw > 0 ? 3 : 0,
+    fill: true,
+    cubicInterpolationMode: 'monotone',      // the plain curve dips below zero beside a spike
+  }));
   upsertChart('streams', 'chart-streams', {
     type: 'line',
-    data: { labels, datasets },
+    data: { labels: s.dates, datasets },
     options: {
       responsive: true, maintainAspectRatio: false, animation: CHART_ANIM,
       interaction: { mode: 'index', intersect: false },
       plugins: {
-        legend: { position: 'bottom',
-                  labels: { color: CT.dim, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
-        tooltip: { callbacks: {
-          title: c => `Week of ${s.dates[c[0].dataIndex]}`,
-          label: c => c.raw > 0 ? `${c.dataset.label}: ${fmtChars(Math.round(c.raw))}` : null,
-          footer: c => `Total: ${fmtChars(Math.round(c.reduce((a, x) => a + x.raw, 0)))}`,
-        } },
+        legend: { display: false },
+        tooltip: {
+          filter: c => c.raw > 0,
+          itemSort: (a, b) => b.raw - a.raw,
+          callbacks: {
+            title: c => c.length ? `Week of ${fmtDay(s.dates[c[0].dataIndex])}` : '',
+            label: c => `${clipText(c.dataset.label, 36)}: ${fmtChars(Math.round(c.raw))}`,
+            footer: c => c.length ? `Total: ${fmtChars(Math.round(c.reduce((a, x) => a + x.raw, 0)))}` : '',
+          },
+        },
       },
       scales: {
-        x: { grid: { color: CT.grid }, ticks: { color: CT.dim, maxRotation: 0, autoSkip: true, maxTicksLimit: 14 } },
+        x: { grid: { color: CT.grid },
+             ticks: { color: CT.dim, maxRotation: 0, autoSkip: true, maxTicksLimit: 14,
+                      callback: i => long ? fmtMonth(s.dates[i]) : fmtDay(s.dates[i]) } },
         y: { stacked: true, grid: { color: CT.grid },
              ticks: { color: CT.dim, callback: v => fmtChars(v) },
              afterFit: sc => { sc.width = 62; } },
       },
     }
   });
+  renderStreamsKey(s, colors);
+}
+
+// Pointing at a title (or tabbing to it) fades every other band, which is what
+// tells two bands of one colour apart; clicking takes the band out of the stack.
+function renderStreamsKey(s, colors) {
+  const el   = document.getElementById('streams-key');
+  const all  = streamKeyAll || s.series.length <= STREAM_KEY + 1;   // "1 more" isn't worth a button
+  const rows = all ? s.series : s.series.slice(0, STREAM_KEY);
+  el.innerHTML = rows.map((x, k) =>
+    `<button class="st-title" data-k="${k}" aria-pressed="${!streamHidden.has(x.title)}">` +
+    `<i style="background:${colors[k]}"></i><span>${escHtml(x.display_title)}</span></button>`).join('') +
+    (s.series.length > STREAM_KEY + 1
+      ? `<button class="btn btn-outline btn-xs st-more">${all ? 'Show fewer' : `${s.series.length - rows.length} more`}</button>` : '');
+
+  const focusBand = k => {
+    const c = charts['streams'];
+    if (!c) return;
+    // Mixed toward the tile rather than made see-through: every band is filled
+    // down to zero behind the ones below it.
+    c.data.datasets.forEach((d, i) => { d.backgroundColor = k == null || i === k ? colors[i] : mixHex(CT.card, colors[i], 0.16); });
+    c.update('none');
+  };
+  const at = e => { const b = e.target.closest('.st-title'); return b && { b, k: +b.dataset.k }; };
+  const enter = e => {
+    const t = at(e);
+    if (!t) return;
+    const x = s.series[t.k];
+    focusBand(streamHidden.has(x.title) ? null : t.k);
+    showProgressTip(t.b, x.display_title, `${fmtChars(Math.round(x.values.reduce((a, v) => a + v, 0)))} chars`, true);   // below: above would cover the band
+  };
+  const leave = e => { if (at(e) && !(e.relatedTarget && at(e).b.contains(e.relatedTarget))) { focusBand(null); hideProgressTip(); } };
+  el.onmouseover = enter;
+  el.onmouseout  = leave;
+  el.querySelectorAll('.st-title').forEach(b => { b.onfocus = enter; b.onblur = leave; });
+  el.onclick = e => {
+    if (e.target.closest('.st-more')) { streamKeyAll = !streamKeyAll; renderStreamsKey(s, colors); el.querySelector('.st-more').focus(); return; }
+    const t = at(e);
+    if (!t) return;
+    const title = s.series[t.k].title, show = streamHidden.has(title);
+    if (show) streamHidden.delete(title); else streamHidden.add(title);
+    t.b.setAttribute('aria-pressed', show);
+    focusBand(show ? t.k : null);
+    // On the dataset, not setDatasetVisibility(): that remembers a position in the
+    // stack, which belongs to another title once the ranking changes.
+    charts['streams'].data.datasets[t.k].hidden = !show;
+    charts['streams'].update();
+  };
 }
 
 // ── Library timeline ───────────────────────────────────────────────────────
@@ -3415,8 +3783,11 @@ function renderLibraryTimeline(t) {
   if (!m) { el.innerHTML = '<p class="empty-msg">Nothing here until you’ve read something with a title.</p>'; return; }
   const x    = i => `${(i / m.cols * 100).toFixed(3)}%`;
   const fill = level => heatRamp(level / (TL_LEVELS.length - 1));
-  // A hairline between neighbouring weeks, dropped once columns get thin.
-  const w    = m.cols <= 110 ? `calc(${x(1)} - 1px)` : x(1);
+  // A hairline between neighbouring weeks. Once columns get thin they run
+  // together instead, overlapping a touch so no seam shows between them.
+  const thin = m.cols > 110;
+  const w    = `calc(${x(1)} ${thin ? '+ .6px' : '- 1px'})`;
+  el.classList.toggle('tl-thin', thin);
   const total = r => r.secs > 0 ? `${r.secs < 36000 ? (r.secs / 3600).toFixed(1) : Math.round(r.secs / 3600).toLocaleString()}h` : `${fmtChars(r.chars)} chars`;
   el.innerHTML =
     `<div class="tl-row tl-axis"><span></span><div class="tl-track">${
@@ -3465,86 +3836,66 @@ async function openTitleFromStats(key) {
   else await openMediaDetail(key);
 }
 
-// #11 — box plots, hand-rolled. Chart.js core has no boxplot and this is an
-// offline app, so rather than vendor a plugin the box is drawn from three
-// floating-bar datasets stacked on the same category:
-//   whisker  thin bar spanning [min, max]
-//   box      full-width bar spanning [q1, q3]
-//   median   hairline bar at the median
-// Horizontal, because title labels need the room.
-function renderSpeedDistChart(rows) {
-  if (!rows.length) {
-    destroyChart('speed-dist');
-    setChartEmpty('chart-speed-dist', 'Needs a few titles with 5+ reading days');
-    return;
-  }
-  const labels = rows.map(r => r.display_title);
-  const colorOf = r => CAT_PALETTE[paletteIndex(r.title, CAT_PALETTE.length)];
-  // Every qualifying title is shown, so the canvas grows with the list rather
-  // than cramming rows into a fixed height.
-  const cv = document.getElementById('chart-speed-dist');
-  if (cv) {
-    const want = String(Math.max(160, rows.length * 26 + 40));
-    // Same rule as reserveLegendRoom: compare our own tag, not the height
-    // attribute — Chart.js rewrites that one in device pixels.
-    if (cv.dataset.reservedHeight !== want) {
-      destroyChart('speed-dist');       // Chart.js caches render height at construction
-      cv.dataset.reservedHeight = want;
-      cv.setAttribute('height', want);
-    }
-  }
-  // A median hairline needs non-zero width on a linear axis; scale it to the
-  // spread so it stays visible whatever the units.
-  const span = Math.max(...rows.map(r => r.max)) - Math.min(...rows.map(r => r.min)) || 1;
-  const tick = span * 0.004;
+// #11 — box plots, one row per title, in the timeline's own rows: same name
+// column, same click through to the title. HTML for the same reasons as there,
+// and because a canvas axis cut long titles off at their start.
+let speedAll = false;      // every title, not just the most-read TL_ROWS
 
-  upsertChart('speed-dist', 'chart-speed-dist', {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [
-        { label: 'Range', data: rows.map(r => [r.min, r.max]),
-          backgroundColor: rows.map(r => ctAlpha(colorOf(r), 0.22)),
-          barPercentage: 0.22, categoryPercentage: 0.8, borderSkipped: false },
-        { label: 'Middle half', data: rows.map(r => [r.q1, r.q3]),
-          backgroundColor: rows.map(r => ctAlpha(colorOf(r), 0.65)),
-          borderColor: rows.map(colorOf), borderWidth: 1, borderRadius: 2,
-          barPercentage: 0.72, categoryPercentage: 0.8, borderSkipped: false },
-        { label: 'Median', data: rows.map(r => [r.median - tick, r.median + tick]),
-          backgroundColor: rows.map(() => CT.text),
-          barPercentage: 0.72, categoryPercentage: 0.8, borderSkipped: false },
-      ],
-    },
-    options: {
-      indexAxis: 'y',
-      responsive: true, maintainAspectRatio: false, animation: CHART_ANIM,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { display: false },
-        tooltip: { callbacks: {
-          title: c => rows[c[0].dataIndex].display_title,
-          label: () => null,
-          afterBody: c => {
-            const r = rows[c[0].dataIndex];
-            const n = v => fmtChars(Math.round(v)) + '/h';
-            return [
-              `median ${n(r.median)}`,
-              `middle half ${n(r.q1)} – ${n(r.q3)}`,
-              `range ${n(r.min)} – ${n(r.max)}`,
-              `overall ${n(r.mean)} over ${r.days} days`,
-            ];
-          },
-        } },
-      },
-      scales: {
-        x: { grid: { color: CT.grid }, ticks: { color: CT.dim, callback: v => fmtChars(v) },
-             beginAtZero: false },
-        y: { stacked: true, grid: { display: false },
-             ticks: { color: CT.dim, autoSkip: false },
-             afterFit: sc => { sc.width = 130; } },
-      },
-    }
-  });
+// Pure: which rows, and the axis they share. Like the timeline, the ones kept are
+// those read on the most days, and they stay in the order they came (slowest
+// median first). The axis ends on whole steps either side of the shown range.
+function speedModel(rows, showAll) {
+  let picked = rows;
+  if (!showAll && rows.length > TL_ROWS) {
+    const top = new Set([...rows].sort((a, b) => b.days - a.days).slice(0, TL_ROWS));
+    picked = rows.filter(r => top.has(r));
+  }
+  if (!picked.length) return null;
+  const lo = Math.min(...picked.map(r => r.min)), hi = Math.max(...picked.map(r => r.max));
+  const step = [100, 250, 500, 1000, 2000, 5000, 10000, 20000, 50000].find(s => (hi - lo) / s <= 7) || 100000;
+  const from = Math.floor(lo / step) * step, to = Math.max(from + step, Math.ceil(hi / step) * step);
+  const ticks = [];
+  for (let v = from; v <= to; v += step) ticks.push(v);
+  return { rows: picked, from, to, ticks };
+}
+
+function renderSpeedDistChart(rows) {
+  const el = document.getElementById('speed-dist');
+  hideProgressTip();
+  const m = speedModel(rows, speedAll);
+  if (!m) { el.innerHTML = '<p class="empty-msg">Needs a few titles with 5+ reading days</p>'; return; }
+  const x = v => (v - m.from) / (m.to - m.from) * 100;
+  const span = (a, b) => `left:${x(a).toFixed(2)}%;width:${(x(b) - x(a)).toFixed(2)}%`;
+  // Its band's colour in the chart above; titles pooled into "Other" there are
+  // the same grey here.
+  const color = r => titleColors.get(r.title) || CT.muted;
+  const perH  = v => `${fmtChars(Math.round(v))}/h`;
+  el.style.setProperty('--ticks', m.ticks.length - 1);
+  el.innerHTML =
+    `<div class="tl-row tl-axis"><span></span><div class="tl-track">${
+      m.ticks.map(v => `<span style="left:${x(v).toFixed(2)}%">${fmtChars(v)}</span>`).join('')}</div><span></span></div>` +
+    m.rows.map((r, k) => `
+      <div class="tl-row" data-row="${k}" style="--c:${color(r)}">
+        <button class="tl-name">${escHtml(r.display_title)}</button>
+        <div class="spd-track"><i class="spd-range" style="${span(r.min, r.max)}"></i><i class="spd-box" style="${span(r.q1, r.q3)}"></i><i class="spd-mid" style="left:${x(r.median).toFixed(2)}%"></i></div>
+        <div class="tl-total">${perH(r.median)}</div>
+      </div>`).join('') +
+    (rows.length > TL_ROWS ? `<div class="tl-foot"><button class="btn btn-outline btn-sm">${
+      speedAll ? `Show the ${TL_ROWS} most-read` : `Show all ${rows.length}`}</button></div>` : '');
+
+  const rowOf = e => { const n = e.target.closest('[data-row]'); return n && m.rows[+n.dataset.row]; };
+  el.onclick = e => {
+    if (e.target.closest('.tl-foot .btn')) { speedAll = !speedAll; renderSpeedDistChart(rows); return; }
+    if (e.target.closest('.tl-name')) openTitleFromStats(rowOf(e).title);
+  };
+  el.onmouseover = e => {
+    const r = rowOf(e), on = e.target.closest('.tl-name, .spd-track');
+    if (!r || !on) { hideProgressTip(); return; }
+    showProgressTip(on, r.display_title,
+      `Median ${perH(r.median)}, usually ${perH(r.q1)} to ${perH(r.q3)}. Slowest day ${perH(r.min)}, fastest ${perH(r.max)}. ` +
+      `${perH(r.mean)} overall, across ${r.days} days.`);
+  };
+  el.onmouseleave = hideProgressTip;
 }
 
 // #12 — activity mix as a share, per month. The donut says what the mix IS right
@@ -3558,7 +3909,7 @@ function renderActivityTrendChart(rows) {
   const typeSet = new Set();
   rows.forEach(r => Object.keys(r.types).forEach(t => typeSet.add(t)));
   const types = orderedTypes(typeSet);
-  const labels = rows.map(r => r.month);
+  const labels = rows.map(r => fmtMonth(r.month));
   // Normalised to 100% per month: the question is share, not volume — volume
   // already has the daily chart.
   const totals = rows.map(r => Object.values(r.types).reduce((a, b) => a + b, 0) || 1);
@@ -3575,7 +3926,7 @@ function renderActivityTrendChart(rows) {
     fill: true,
     tension: 0.25,
   }));
-  reserveLegendRoom('chart-activity-trend', 'activity-trend', 200, true);
+  reserveLegendRoom('chart-activity-trend', 'activity-trend', 212, true);
   upsertChart('activity-trend', 'chart-activity-trend', {
     type: 'line',
     data: { labels, datasets },
@@ -3584,7 +3935,7 @@ function renderActivityTrendChart(rows) {
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { position: 'bottom',
-                  labels: { color: CT.dim, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
+                  labels: { color: CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle: true } },
         tooltip: { callbacks: {
           label: c => c.raw > 0.05 ? `${c.dataset.label}: ${c.raw.toFixed(0)}%` : null,
           footer: c => `Total: ${fmtTime(rows[c[0].dataIndex]
@@ -3804,13 +4155,13 @@ function applyBrushCards(v) {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });
-  setStreakLabel(v.streak_is_current ? 'Current Streak' : 'Longest streak');
+  setStreakLabel(v.streak_is_current ? 'Current streak' : 'Longest streak');
   document.getElementById('sc-streak').textContent = `${v.streak}d`;
   document.getElementById('sc-avg').textContent    = fmtTime(v.avg_secs);
   document.getElementById('es-best-day').textContent       = fmtTime(v.best_day ? v.best_day.secs : 0);
-  document.getElementById('es-best-day-date').textContent  = v.best_day ? v.best_day.date : '—';
+  document.getElementById('es-best-day-date').textContent  = v.best_day ? fmtDay(v.best_day.date) : '—';
   document.getElementById('es-best-week').textContent      = fmtTime(v.best_week ? v.best_week.secs : 0);
-  document.getElementById('es-best-week-date').textContent = v.best_week ? `w/o ${v.best_week.start}` : '—';
+  document.getElementById('es-best-week-date').textContent = v.best_week ? `week of ${fmtDay(v.best_week.start)}` : '—';
   document.getElementById('es-consistency').textContent     = `${fmtPct(v.consistency_pct)}%`;
   document.getElementById('es-consistency-sub').textContent =
     v.active_days ? `${v.active_days}/${v.window_days}d active` : '';
@@ -4087,7 +4438,10 @@ async function loadGoals() {
   list.innerHTML = '';
   const active = goals.filter(g => !g.user_finished);
   if (!active.length) {
-    list.innerHTML = '<p class="empty-msg">No goals yet. Add one with New Goal.</p>'; return;
+    list.innerHTML = `<div class="empty-lead"><b>No goals yet</b>
+      <p>Pick a target and a deadline, and Konseki works out what each day or week needs to get you there.</p>
+      <button class="btn btn-primary btn-sm" onclick="openGoalDialog()">${icon('plus')}New goal</button></div>`;
+    return;
   }
   const inProgress = active.filter(g => !g.is_overdue);
   const overdue    = active.filter(g => g.is_overdue);
@@ -4268,7 +4622,7 @@ function makeGoalCard(g) {
     }
     const behind   = chunkNeeded > originalChunk * 1.05;
     const ahead    = chunkNeeded < originalChunk * 0.95;
-    const icon     = behind ? '⚠' : ahead ? '↑' : '→';
+    const arrow    = behind ? '⚠' : ahead ? '↑' : '→';
     const color    = behind ? 'var(--warn)' : ahead ? CT.success : 'var(--dim)';
     const periodPct = barTarget > 0 ? Math.min(100, periodDone / barTarget * 100) : 0;
     const barColor  = periodPct >= 100 ? CT.success : CT.accent;
@@ -4277,19 +4631,19 @@ function makeGoalCard(g) {
     const expectedTickHtml = (tickCount > 1 && expectedTickIdx > 0 && expectedTickIdx < tickCount)
       ? `<div class="daily-bar-expected-tick" style="left:${(expectedTickIdx * 100 / tickCount).toFixed(4)}%" title="Expected by end of today"></div>`
       : '';
+    const caption = g.track_chars
+      ? `<span class="goal-chars-companion">${fmtChars(Math.round(periodChars))} chars ${periodLabel === 'Today' ? 'today' : 'this ' + (periodUnit === '/week' ? 'week' : 'month')}</span>` : '';
     chunkHtml = `
-      <div class="goal-chunk" style="color:${color}">
-        <span>${icon} ${fmtMetric(chunkNeeded)}${periodUnit} to finish on time</span>
-      </div>
-      <div class="daily-bar-row">
-        <span class="daily-bar-label">${periodLabel} ${fmtMetric(periodDone)} / ${fmtMetric(barTarget)}</span>
+      <div class="goal-period">
+        <span class="goal-period-now" title="${periodRange}">${periodLabel} <b>${fmtMetric(periodDone)}</b> <span>/ ${fmtMetric(barTarget)}</span></span>
         <div class="daily-bar-track">
           <div class="daily-bar-fill${periodPct >= 100 ? ' is-done' : ''}" style="width:${periodPct}%;background:${barColor}"></div>
           ${ticksHtml}
           ${expectedTickHtml}
         </div>
+        <span class="goal-period-need" style="color:${color}">${arrow} ${fmtMetric(chunkNeeded)}${periodUnit} to finish on time</span>
       </div>
-      <div style="font-size:10px;color:var(--muted);margin-top:2px">${periodRange}${g.track_chars ? ` · <span class="goal-chars-companion">${fmtChars(Math.round(periodChars))} chars ${periodLabel === 'Today' ? 'today' : 'this ' + (periodUnit === '/week' ? 'week' : 'month')}</span>` : ''}</div>`;
+      ${caption ? `<div class="goal-foot">${caption}</div>` : ''}`;
   } else if (g.is_overdue) {
     chunkHtml = `<div class="goal-chunk" style="color:var(--danger)">${g.title_completed
       ? 'Finished after the deadline'
@@ -4300,8 +4654,8 @@ function makeGoalCard(g) {
   // opened a chart of the same projection. It lives in the panel head now — one
   // place, and the chart is right underneath it showing how it was arrived at.
   const projHead = g.projected_end
-    ? `projected finish: ${g.projected_end}`
-    : 'cumulative progress vs required pace';
+    ? `Projected finish: ${fmtDay(g.projected_end)}`
+    : 'Your progress against the pace this goal needs';
   const banked = goalBankedChip(g);
   const bankedColor = banked ? { success: CT.success, warn: CT.warn, dim: 'var(--dim)' }[banked.tone] : '';
 
@@ -4343,7 +4697,8 @@ function makeGoalCard(g) {
       <div class="goal-badges">
         ${statusBadge}
         ${finishBtn}
-        <button class="btn btn-xs btn-danger" onclick="doDeleteGoal(${g.id})">✕</button>
+        <button class="icon-btn" title="Edit goal" aria-label="Edit goal" onclick="openGoalDialog(${g.id})">${icon('edit')}</button>
+        <button class="icon-btn danger" title="Delete goal" aria-label="Delete goal" onclick="doDeleteGoal(${g.id})">${icon('trash')}</button>
       </div>
     </div>
     <div class="progress-wrap">
@@ -4371,14 +4726,11 @@ function makeGoalCard(g) {
       <span class="goal-pct" style="color:${fillColor}">${fmtPct(pct)}%</span>
     </div>
     ${chunkHtml}
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px">
-      <div style="font-size:10px;color:var(--muted)">deadline: ${g.deadline} · started: ${g.start_date}${milestoneLabel}${titleLabel}${capLabel}</div>
-      <div style="display:flex;align-items:center;gap:8px">
+    <div class="goal-foot">
+      <span>${fmtDay(g.start_date)} – ${fmtDay(g.deadline)}${milestoneLabel}${titleLabel}${capLabel}</span>
         <button class="btn btn-xs goal-burnup-btn${burnupOpen ? ' active' : ''}" id="goal-burnup-btn-${g.id}"
                 title="Where your current pace lands, against the pace this goal needs"
                 onclick="toggleGoalBurnup(${g.id})">Projection ${burnupOpen ? '▴' : '▾'}</button>
-        <button class="btn btn-xs" style="background:none;border:none;color:var(--dim);font-size:11px;padding:0 2px;cursor:pointer;opacity:0.55" title="Edit goal" onclick="openGoalDialog(${g.id})">✎</button>
-      </div>
     </div>
     <div class="goal-burnup" id="goal-burnup-${g.id}" style="display:${burnupOpen ? '' : 'none'}">
       <div class="goal-burnup-head">
@@ -4582,7 +4934,7 @@ async function renderGoalBurnup(id) {
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { display: true, position: 'bottom',
-                  labels: { color: CT.dim, boxWidth: 12, boxHeight: 12, usePointStyle: true } },
+                  labels: { color: CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle: true } },
         tooltip: { callbacks: {
           title: c => s.labels[c[0].dataIndex],
           label: c => c.raw == null ? '' : `${c.dataset.label}: ${fmtVal(c.raw)}`,
@@ -5358,16 +5710,14 @@ function gainCellHTML(r, pos) {
 }
 
 function mediaListRowHTML(r, i, pos) {
-  const thumb = r.image
-    ? `<img class="ml-thumb" src="${r.image}" alt="" loading="lazy" draggable="false">`
-    : `<span class="ml-thumb" style="background:${r.color}1a;color:${r.color}">${escHtml([...r.name][0] || '?')}</span>`;
+  const thumb = thumbHTML(r.title, r.name, r.image);
   const progress = r.pct != null
     ? `<div class="ml-prog"><span class="ml-bar"><i style="width:${r.pct}%;background:${statusFill(r.status, r.color)}"></i></span><span>${fmtPct(r.pct)}%</span></div>`
     : `<span class="ml-none">${r.status && r.chars > 0 ? 'No length set' : '—'}</span>`;
   // "Jul 8", with the year once it isn't this one. A session read after
   // midnight is stored under tomorrow's date until the rollover hour.
   const last = r.last > today() ? today() : r.last;
-  const when = fmtShortDate(last) + (last.slice(0, 4) !== today().slice(0, 4) ? `, ${last.slice(0, 4)}` : '');
+  const when = fmtDay(last);
   return `<tr data-i="${i}">
       <td><div class="ml-name">${thumb}<div><button class="ml-title">${escHtml(r.name)}</button><div class="ml-sub">${escHtml(r.sub)}</div></div></div></td>
       <td>${progress}</td>
@@ -5634,7 +5984,7 @@ function flipMediaGrid(popKey) {
 // you read lightly still shows shape. That does mean heights aren't comparable
 // BETWEEN rows; the strip answers "when did I read this", not "how much".
 // Days with no reading keep a 1px floor so it reads as a timeline, not as gaps.
-function sparkHTML(spark, color) {
+function sparkHTML(spark) {
   if (!Array.isArray(spark) || !spark.some(v => v > 0)) {
     return '<div class="spark spark-empty"></div>';
   }
@@ -5642,16 +5992,13 @@ function sparkHTML(spark, color) {
   const total = spark.reduce((a, b) => a + b, 0);
   const bars = spark.map(v => {
     const h = v > 0 ? Math.max(12, Math.round(v / max * 100)) : 0;
-    return `<i style="height:${h}%;${v > 0 ? `background:${color}` : ''}"></i>`;
+    return `<i${v > 0 ? ' class="on"' : ''} style="height:${h}%"></i>`;
   }).join('');
   return `<div class="spark" title="Last 30 days — ${fmtTime(total)}">${bars}</div>`;
 }
 
 function makeMediaCard(m) {
   const color   = acolor(m.activity_type);
-  const icon    = mediaIcon(m.source, m.activity_type);
-  const initial = (m.title || '?')[0].toUpperCase();
-  const isBook  = m.activity_type === 'Reading' || m.source === 'ttsureader';
   const hasImg  = !!m.image;
   const status  = mediaStatusOf(m);
 
@@ -5662,18 +6009,12 @@ function makeMediaCard(m) {
 
   let innerHTML = '';
   if (hasImg) {
-    innerHTML += `<img class="media-card-img" src="${m.image}" alt="${m.title}" loading="lazy" draggable="false">`;
+    innerHTML += `<img class="media-card-img" src="${m.image}" alt="${escHtml(m.title)}" loading="lazy" draggable="false">`;
   } else {
-    const spineHTML = isBook ? `<div class="media-placeholder-spine"></div>` : '';
-    innerHTML += `
-      <div class="media-card-placeholder" style="background:${color}1a;border:1px solid ${color}2a">
-        ${spineHTML}
-        <div class="media-placeholder-icon">${icon}</div>
-        <div class="media-placeholder-initial">${initial}</div>
-      </div>`;
+    innerHTML += bookCoverHTML(m.title, m.display_title);
   }
   if (m.chars_excluded) {
-    innerHTML += `<div class="media-card-nochars" title="Characters here are excluded from your totals and reading speed">NO CHARS</div>`;
+    innerHTML += `<div class="media-card-nochars" title="Characters here are excluded from your totals and reading speed">Chars not counted</div>`;
   }
   innerHTML += `
     <div class="media-card-footer">
@@ -5720,12 +6061,7 @@ function cardLayerHTML(member) {
   if (member.image) {
     return `<img src="${member.image}" alt="${escHtml(member.display_title)}" draggable="false" style="width:100%;height:100%;object-fit:cover;display:block">`;
   }
-  const initial = (member.display_title || '?')[0].toUpperCase();
-  return `
-    <div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;
-                background:rgba(91,140,255,0.12);border:1px solid rgba(91,140,255,0.2)">
-      <span class="media-series-initial" style="font-size:36px;font-weight:900;font-family:serif">${initial}</span>
-    </div>`;
+  return bookCoverHTML(member.title, member.display_title);
 }
 
 // What a series card shows. `shown` is the volumes on the card: the whole
@@ -5847,7 +6183,7 @@ function renderSeriesProgress(s, detailByTitle, daily = []) {
   if (remaining <= 0) {
     etaEl.textContent = 'Completed'; etaEl.title = '';
   } else if (spd > 0) {
-    etaEl.textContent = `Est. hours to complete: ${(remaining / spd).toFixed(1)}h`;
+    etaEl.textContent = `${(remaining / spd).toFixed(1)}h left`;
     etaEl.title = `${fmtChars(remaining)} chars left at ${fmtChars(Math.round(spd))} chars/h (7-day avg)`;
   } else {
     etaEl.textContent = ''; etaEl.title = '';
@@ -5941,12 +6277,12 @@ function renderSeriesDetail(s, memberDetails = []) {
       ? `<i class="status-dot status-${st}" title="${MEDIA_STATUS_LABEL[st]}"></i>` : '';
 
     row.innerHTML = `
-      <div class="series-member-mini-thumb">${thumb}</div>
+      <div class="series-member-mini-thumb" style="background:${bindingColor(m.title)}">${thumb}</div>
       <div class="series-member-main">
         <span class="series-member-mini-title">${dotHtml}${escHtml(m.display_title || m.title)}</span>
         ${metaHtml}
       </div>
-      <button class="btn btn-xs btn-danger series-remove-btn" title="Remove from series">✕</button>`;
+      <button class="icon-btn danger series-remove-btn" title="Remove from series" aria-label="Remove from series">${icon('x')}</button>`;
     const openDetail = e => { e.stopPropagation(); openMediaDetail(m.title); };
     row.querySelector('.series-member-mini-thumb').addEventListener('click', openDetail);
     row.querySelector('.series-member-main').addEventListener('click', openDetail);
@@ -6171,13 +6507,12 @@ function renderMediaDetail(d) {
     coverEl.style.background = 'transparent';
     coverEl.style.border = 'none';
   } else {
-    coverEl.textContent = mediaIcon(d.source, d.activity_type);
-    coverEl.style.background = `${color}22`;
-    coverEl.style.border = `1px solid ${color}33`;
+    coverEl.innerHTML = bookCoverHTML(d.title, d.display_title);
+    coverEl.style.border = 'none';
   }
   const hint = document.createElement('div');
   hint.className = 'cover-hint';
-  hint.textContent = 'drop or click to set cover';
+  hint.textContent = 'Click or drop an image';
   coverEl.appendChild(hint);
 
   // Title + rename button
@@ -6247,7 +6582,7 @@ function renderMediaDetail(d) {
       etaEl.textContent = 'Complete';
       etaEl.title = '';
     } else if (spd > 0) {
-      etaEl.textContent = `Est. hours to complete: ${(remaining / spd).toFixed(1)}h`;
+      etaEl.textContent = `${(remaining / spd).toFixed(1)}h left`;
       etaEl.title = `${fmtChars(remaining)} chars left at ${fmtChars(Math.round(spd))} chars/h (7-day avg)`;
     } else {
       etaEl.textContent = '';
@@ -6318,7 +6653,7 @@ function renderMediaDetail(d) {
   const charsExcluded = !!d.chars_excluded;
   if (d.total_chars > 0) {
     exclBtn.style.display = 'inline-flex';
-    exclBtn.textContent = charsExcluded ? "↺ Count characters" : "⊘ Don’t count characters";
+    exclBtn.textContent = charsExcluded ? "Count characters" : "Don’t count characters";
     exclBtn.title = charsExcluded
       ? "Put this title’s characters back into your totals and reading speed"
       : "Keep counting the characters here, but leave them out of your totals and reading speed";
@@ -6377,7 +6712,7 @@ function renderMediaDetail(d) {
       <div class="value" style="color:var(--accent);font-size:22px">${fmtTime(d.total_secs)}</div>
     </div>
     <div class="stat-card"${statTipAttr(tipChars(d.total_chars))}>
-      <div class="label">Characters${charsExcluded ? ' <span style="color:var(--text-muted);font-weight:600">· not in totals</span>' : ''}</div>
+      <div class="label">Characters${charsExcluded ? ' <span>· not in totals</span>' : ''}</div>
       <div class="value" style="color:var(--success);font-size:22px">${d.total_chars > 0 ? fmtChars(d.total_chars) : '—'}</div>
     </div>
     <div class="stat-card"${statTipAttr(tipSpeed(computedSpeed))}>
@@ -6712,7 +7047,8 @@ function renderDetailMetricChart(view) {
         ? splitBarDatasets(split, members, 'secs', 1 / 60, stackName)
         : [{ label: 'Time', data: secs.map(s => s / 60), backgroundColor: CT.accent,
              borderRadius: 3, borderSkipped: false }],
-      yTick: v => fmtTime(v * 60),
+      yTick: v => fmtHourTick(v / 60),
+      step:  minuteStep(Math.max(...secs.map(s => s / 60), 1)),
       tip:   c => `${doSplit ? c.dataset.label + ': ' : ''}${fmtTime(c.raw * 60)}`,
       foot:  c => `Total: ${fmtTime(c.reduce((a, x) => a + x.raw, 0) * 60)}`,
     }),
@@ -6795,7 +7131,7 @@ function renderDetailMetricChart(view) {
         legend: {
           display: legend, position: 'bottom',
           labels: {
-            color: CT.dim, boxWidth: 12, boxHeight: 12, usePointStyle: true,
+            color: CT.dim, boxWidth: 6, boxHeight: 6, usePointStyle: true,
             // In split speed mode the color key describes members, not datasets
             // (there are only two datasets and both are recolored per segment).
             ...(m.legendItems ? {
@@ -6821,7 +7157,7 @@ function renderDetailMetricChart(view) {
         y: { stacked, grid: { color: CT.grid },
              // Speed mode carries two differently-colored series, so the axis
              // stays neutral — tinting it would imply one series owns it.
-             ticks: { color: CT.dim, callback: m.yTick },
+             ticks: { color: CT.dim, callback: m.yTick, stepSize: m.step },
              beginAtZero: metric !== 'speed',
              afterFit: s => { s.width = 62; } },
       },
@@ -6901,7 +7237,7 @@ function buildDetailSessionRows(key) {
       : '';
 
     row.innerHTML = `
-      <span class="dsr-date">${s.date}</span>
+      <span class="dsr-date">${fmtDay(s.date)}</span>
       <span class="dsr-time">${fmtTime(s.seconds)}</span>
       <span class="dsr-chars">${s.chars > 0 ? fmtChars(s.chars) + ' chars' : ''}</span>
       ${speedHTML}
@@ -6918,8 +7254,8 @@ function renderDetailTitle(display) {
   const el = document.getElementById('detail-title');
   el.innerHTML =
     `<span id="detail-title-text">${escHtml(display)}</span>` +
-    `<button class="btn btn-xs btn-outline" onclick="startEditTitle()" ` +
-    `style="margin-left:10px;font-size:11px;vertical-align:middle;flex-shrink:0;opacity:0.7">✎</button>`;
+    `<button class="icon-btn" onclick="startEditTitle()" title="Rename" aria-label="Rename" ` +
+    `style="margin-left:6px;vertical-align:middle">${icon('edit')}</button>`;
 }
 
 function startEditTitle() {
@@ -6931,7 +7267,7 @@ function startEditTitle() {
                    border:1px solid var(--accent);border-radius:8px;padding:4px 10px;
                    outline:none;flex:1;min-width:0"
             onkeydown="handleTitleEditKey(event)">` +
-    `<span style="font-size:10px;color:var(--dim);margin-left:8px;white-space:nowrap;flex-shrink:0">↵ save · Esc cancel</span>`;
+    `<span style="font-size:11px;color:var(--dim);margin-left:8px;white-space:nowrap;flex-shrink:0">↵ save · Esc cancel</span>`;
   el.style.display = 'flex';
   el.style.alignItems = 'center';
   const input = document.getElementById('title-edit-input');
@@ -7244,7 +7580,7 @@ function catRowEl(r, nested) {
     <td class="cat-count-cell"><span class="cat-editable" title="Double-click to edit"
           ondblclick="startCatCountEdit(this, ${r.id})">${catCountText(r)}</span></td>
     <td class="cat-books-cell">${catBooksText(r.book_equiv)}</td>
-    <td><button class="cat-del" title="Remove" onclick="deleteCatalogEntry(${r.id})">✕</button></td>`;
+    <td><button class="icon-btn danger cat-del" title="Remove" aria-label="Remove" onclick="deleteCatalogEntry(${r.id})">${icon('x')}</button></td>`;
   return tr;
 }
 
@@ -7734,7 +8070,7 @@ async function refreshGsmEvidence() {
         <td style="text-align:right">${d.sittings}</td>
         <td style="text-align:right">${d.complete ? '✓' : '<span class="muted">partial</span>'}</td>
         <td style="text-align:right">${d.time_source === 'measured'
-            ? '<span style="color:var(--ok,inherit)">measured</span>'
+            ? '<span style="color:var(--success)">measured</span>'
             : '<span class="muted">calculated</span>'}</td>
         <td style="text-align:right">${d.secs_delta === null ? '—' : (d.secs_delta > 0 ? '+' : '') + d.secs_delta + 's'}</td>
         <td style="text-align:right">${d.attr_chars_stored} → ${d.attr_chars_implied}${d.agrees ? '' : ' <strong>≠</strong>'}</td>
@@ -7747,7 +8083,7 @@ async function refreshGsmEvidence() {
       </p>
       <div style="overflow-x:auto">
         <table style="font-size:12px;width:100%;border-collapse:collapse">
-          <thead><tr style="text-align:left;color:var(--text-muted)">
+          <thead><tr style="text-align:left;color:var(--dim)">
             <th>Date</th><th>Title</th><th style="text-align:right">Sittings</th>
             <th style="text-align:right">Saw all</th><th style="text-align:right">Time from</th>
             <th style="text-align:right">Time Δ</th>
@@ -7788,11 +8124,11 @@ async function loadGSMAnomalies() {
   }
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const rows = r.anomalies.map(a => `
-    <li style="padding:8px;background:var(--surface-2);border-radius:4px;margin-bottom:6px">
+    <li style="padding:8px;background:var(--inset);border-radius:4px;margin-bottom:6px">
       <div style="font-size:12px;margin-bottom:4px">
         <strong>${esc(a.game_name || a.game_id)}</strong> on <strong>${esc(a.session_date)}</strong>
       </div>
-      <div style="font-size:11px;color:var(--text-muted);margin-bottom:6px">
+      <div style="font-size:11px;color:var(--dim);margin-bottom:6px">
         GSM rollup is empty (0 chars, 0s) but your tracker has ${fmtChars(a.existing_chars)} chars / ${fmtHours(a.existing_time)}. Update was blocked.
       </div>
       <div style="display:flex;gap:6px">
@@ -7801,7 +8137,7 @@ async function loadGSMAnomalies() {
       </div>
     </li>`).join('');
   banner.innerHTML = `
-    <div style="padding:10px 12px;border:1px solid var(--warn,#c08040);border-radius:6px;background:rgba(192,128,64,0.08)">
+    <div style="padding:10px 12px;border:1px solid var(--warn);border-radius:6px;background:color-mix(in srgb, var(--warn) 9%, transparent)">
       <div style="font-weight:600;font-size:13px;margin-bottom:8px">⚠ GSM sync blocked ${r.anomalies.length} update${r.anomalies.length === 1 ? '' : 's'}</div>
       <ul style="list-style:none;padding:0;margin:0">${rows}</ul>
     </div>`;
@@ -7828,8 +8164,8 @@ async function loadGSMGamesList() {
   const rows = r.games.map(g => `
     <tr>
       <td style="padding:6px 8px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(g.game_name)}">${esc(g.game_name)}</td>
-      <td style="padding:6px 8px;text-align:right;font-size:12px;color:var(--text-muted)">${fmtChars(g.total_chars)}</td>
-      <td style="padding:6px 8px;text-align:right;font-size:12px;color:var(--text-muted)">${fmtHours(g.total_time_s)}</td>
+      <td style="padding:6px 8px;text-align:right;font-size:12px;color:var(--dim)">${fmtChars(g.total_chars)}</td>
+      <td style="padding:6px 8px;text-align:right;font-size:12px;color:var(--dim)">${fmtHours(g.total_time_s)}</td>
       <td style="padding:6px 8px;text-align:center">
         <input type="checkbox" ${g.tracked ? 'checked' : ''}
                onchange="setGSMGamePref('${esc(g.game_id)}', this.checked, document.getElementById('gsm-ct-${esc(g.game_id)}').checked)">
@@ -7841,7 +8177,7 @@ async function loadGSMGamesList() {
     </tr>`).join('');
   list.innerHTML = `
     <table style="width:100%;border-collapse:collapse;font-size:13px">
-      <thead><tr style="border-bottom:1px solid var(--border);color:var(--text-muted);font-size:11px;text-align:left">
+      <thead><tr style="border-bottom:1px solid var(--grid);color:var(--dim);font-size:11px;text-align:left">
         <th style="padding:4px 8px;font-weight:500">Game</th>
         <th style="padding:4px 8px;text-align:right;font-weight:500">Chars</th>
         <th style="padding:4px 8px;text-align:right;font-weight:500">Time</th>
@@ -7884,14 +8220,14 @@ async function doPreviewGSMImport() {
       <td style="padding:6px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(g.game_name)}">${esc(g.game_name)}</td>
       <td style="padding:6px 8px;text-align:right;color:var(--accent)">${g.n_insert}</td>
       <td style="padding:6px 8px;text-align:right">${g.n_update}</td>
-      <td style="padding:6px 8px;text-align:right;color:var(--text-muted)">${g.n_unchanged}</td>
+      <td style="padding:6px 8px;text-align:right;color:var(--dim)">${g.n_unchanged}</td>
       <td style="padding:6px 8px;text-align:right">${sign(cDelta)} chars</td>
       <td style="padding:6px 8px;text-align:right">${(tDelta >= 0 ? '+' : '') + tDelta.toFixed(2)}h</td>
     </tr>`;
   }).join('');
   box.innerHTML = `
-    <table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid var(--border);border-radius:4px">
-      <thead><tr style="background:var(--surface-2);color:var(--text-muted);font-size:11px;text-align:left">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid var(--grid);border-radius:4px">
+      <thead><tr style="background:var(--inset);color:var(--dim);font-size:11px;text-align:left">
         <th style="padding:6px 8px;font-weight:500">Game</th>
         <th style="padding:6px 8px;text-align:right;font-weight:500">Insert</th>
         <th style="padding:6px 8px;text-align:right;font-weight:500">Update</th>
@@ -8222,7 +8558,7 @@ async function init() {
   });
 
   await buildLogPage();
-  setStatus('Ready');
+  setStatus('');
   loadPage('dashboard');
   scheduleRolloverRefresh();
   maybeShowFirstRunModal();
@@ -8244,7 +8580,7 @@ function _progressTipEl() {
   return tip;
 }
 
-function showProgressTip(seg, name, meta) {
+function showProgressTip(seg, name, meta, below = false) {
   const tip = _progressTipEl();
   tip.innerHTML =
     `<div class="progress-tip-name">${escHtml(name)}</div>` +
@@ -8257,7 +8593,7 @@ function showProgressTip(seg, name, meta) {
   let left = r.left + r.width / 2 - tr.width / 2;
   left = Math.max(4, Math.min(left, window.innerWidth - tr.width - 4));
   let top = r.top - tr.height - 6;
-  if (top < 4) top = r.bottom + 6;
+  if (top < 4 || (below && r.bottom + 6 + tr.height < window.innerHeight)) top = r.bottom + 6;
   tip.style.left = `${left}px`;
   tip.style.top  = `${top}px`;
 }
@@ -8320,14 +8656,14 @@ function renderMilestonesList(el, milestones, gcc) {
         <span class="milestone-name">${escHtml(m.name)}</span>
         <span class="milestone-meta">${escHtml(fmtMilestoneTotals(m, gcc))}</span>
       </div>
-      <button class="btn btn-xs btn-danger" title="Delete milestone">✕</button>
+      <button class="icon-btn danger" title="Delete milestone" aria-label="Delete milestone">${icon('trash')}</button>
     `;
 
     row.addEventListener('click', e => {
-      if (e.target.closest('.btn-danger')) return;
+      if (e.target.closest('.icon-btn')) return;
       openMilestoneDetail(m.id);
     });
-    row.querySelector('.btn-danger').addEventListener('click', async e => {
+    row.querySelector('.icon-btn').addEventListener('click', async e => {
       e.stopPropagation();
       const ok = await showConfirm(`Delete milestone "${m.name}"?`);
       if (!ok) return;
@@ -8726,9 +9062,8 @@ function renderMilestoneDetail(d) {
     coverEl.style.background = 'transparent';
     coverEl.style.border = 'none';
   } else {
-    coverEl.textContent = mediaIcon(d.source, d.activity_type);
-    coverEl.style.background = `${color}22`;
-    coverEl.style.border = `1px solid ${color}33`;
+    coverEl.innerHTML = bookCoverHTML(d.title, d.parent_title);
+    coverEl.style.border = 'none';
   }
 
   document.getElementById('milestone-title').textContent = d.name;
@@ -8874,10 +9209,10 @@ function renderShelf(rows) {
         </div>
         <div>
           <div class="shelf-track"><div class="shelf-fill" style="width:${r.pct}%;background:${color}"></div></div>
-          ${sparkHTML(r.spark, color)}
+          ${sparkHTML(r.spark)}
         </div>
         <div class="shelf-right">
-          <div class="shelf-pct" style="color:${color}">${fmtPct(r.pct)}%</div>
+          <div class="shelf-pct">${fmtPct(r.pct)}%</div>
           <div class="shelf-eta" title="${escHtml(etaTitle)}">${eta}</div>
         </div>
       </div>`;
@@ -8957,7 +9292,7 @@ function renderToRead() {
       ${diff}
       <span class="toread-title">${escHtml(i.title)}</span>
       ${cat}
-      <button class="btn btn-outline btn-sm" onclick="deleteToReadItem(${i.id})" title="Remove from the list">✕</button>
+      <button class="icon-btn danger" onclick="deleteToReadItem(${i.id})" title="Remove from the list" aria-label="Remove from the list">${icon('x')}</button>
     </div>`;
   }).join('');
 }
