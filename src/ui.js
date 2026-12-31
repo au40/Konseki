@@ -390,7 +390,7 @@ async function loadDashboard() {
   const list = document.getElementById('today-sessions');
   list.innerHTML = '';
   if (!d.today.length) {
-    list.innerHTML = '<p class="empty-msg">Nothing logged yet today. Add a session with Log, or pull from GSM in the sidebar.</p>';
+    list.innerHTML = '<p class="empty-msg">Nothing logged yet today.</p>';
   } else {
     const grouped = [];
     const seen = {};
@@ -512,7 +512,7 @@ function renderDashTiles(d, todaySec) {
   document.getElementById('dash-ring-pct').textContent =
     target > 0 ? `${Math.round(todaySec / target * 100)}%` : '';
   document.getElementById('dash-ring-sub').textContent =
-    target <= 0          ? 'Set a daily target in Settings'
+    target <= 0          ? ''
     : todaySec >= target ? `Target reached${todaySec > target ? ` · +${fmtTime(todaySec - target)}` : ''}`
     :                      `of ${fmtTime(target)} · ${fmtTime(target - todaySec)} to go`;
   document.getElementById('dash-ring-legend').innerHTML = acts.map(([name, secs]) =>
@@ -1169,7 +1169,7 @@ function updateLogSummary() {
   syncDateChips('log-date');
   out.innerHTML = mins > 0
     ? `Adds <b>${fmtTime(mins * 60)}</b> of <b>${escHtml(selectedAtype)}</b>${title ? ` to <b>${escHtml(title)}</b>` : ''}${when ? ` ${when}` : ''}`
-    : 'Enter the minutes, or pick a quick duration.';
+    : '';
 }
 
 // Recent hand-logged entries, from the same feed as History. Rows reuse
@@ -2046,7 +2046,7 @@ function chooseEpubChapters(title, candidates, total, existing) {
 
     document.getElementById('epub-chapters-sub').textContent = existing > 0
       ? `“${title}” already has ${existing} milestone${existing === 1 ? '' : 's'} — creating these replaces them.`
-      : `Pick which sections of “${title}” become milestones.`;
+      : '';
 
     const list = document.getElementById('epub-chapters-list');
     list.innerHTML = '';
@@ -2428,7 +2428,7 @@ function renderHistory() {
          <button class="btn btn-outline btn-sm" onclick="clearHistorySearch()">Clear search</button></div>`
       : histIndex.months.length
         ? '<div class="empty-lead"><b>No highlights yet</b><p>Titles you start and finish show up here, along with every 100 hours and every million characters.</p></div>'
-        : '<div class="empty-lead"><b>Nothing here yet</b><p>Log a session, or pull from GSM in the sidebar, and it starts here.</p></div>';
+        : '<div class="empty-lead"><b>Nothing here yet</b></div>';
   }
   scroller.scrollTop = top;
   syncHistoryMore();
@@ -3870,10 +3870,11 @@ function renderSpeedDistChart(rows) {
   // the same grey here.
   const color = r => titleColors.get(r.title) || CT.muted;
   const perH  = v => `${fmtChars(Math.round(v))}/h`;
-  el.style.setProperty('--ticks', m.ticks.length - 1);
   el.innerHTML =
     `<div class="tl-row tl-axis"><span></span><div class="tl-track">${
       m.ticks.map(v => `<span style="left:${x(v).toFixed(2)}%">${fmtChars(v)}</span>`).join('')}</div><span></span></div>` +
+    `<div class="tl-row spd-lines" style="height:${m.rows.length * 26}px"><div>${
+      m.ticks.map(v => `<i style="left:${x(v).toFixed(2)}%"></i>`).join('')}</div></div>` +
     m.rows.map((r, k) => `
       <div class="tl-row" data-row="${k}" style="--c:${color(r)}">
         <button class="tl-name">${escHtml(r.display_title)}</button>
@@ -4439,7 +4440,6 @@ async function loadGoals() {
   const active = goals.filter(g => !g.user_finished);
   if (!active.length) {
     list.innerHTML = `<div class="empty-lead"><b>No goals yet</b>
-      <p>Pick a target and a deadline, and Konseki works out what each day or week needs to get you there.</p>
       <button class="btn btn-primary btn-sm" onclick="openGoalDialog()">${icon('plus')}New goal</button></div>`;
     return;
   }
@@ -4653,9 +4653,7 @@ function makeGoalCard(g) {
   // The projected finish used to be a chip on the card, next to a button that
   // opened a chart of the same projection. It lives in the panel head now — one
   // place, and the chart is right underneath it showing how it was arrived at.
-  const projHead = g.projected_end
-    ? `Projected finish: ${fmtDay(g.projected_end)}`
-    : 'Your progress against the pace this goal needs';
+  const projHead = g.projected_end ? `Projected finish: ${fmtDay(g.projected_end)}` : '';
   const banked = goalBankedChip(g);
   const bankedColor = banked ? { success: CT.success, warn: CT.warn, dim: 'var(--dim)' }[banked.tone] : '';
 
@@ -5040,13 +5038,12 @@ function goalFormSummary(s, basis) {
   if (s.kind === 'title') {
     if (!s.title) return { html: s.noTitles
       ? 'No titles to pick yet. A title needs a known length, which you can add on its page in Media.'
-      : 'Pick a title. Only unfinished ones with a known length are listed.', past: false };
+      : 'Only unfinished titles with a known length are listed.', past: false };
     if (!basis) return { html: '…', past: false };
     if (basis.completed) return { html: `Finished — <b>${fmt(basis.lifetime)}</b> characters read`, past: false };
     const left = goalWindowTotal('title', s.period, basis.length, days, basis.baseline);
     parts.push(`<b>${fmt(basis.lifetime)}</b> of <b>${fmt(basis.length)}</b> characters read`);
-    if (!days) parts.push('Pick a deadline to see how it splits');
-    else if (left > 0) parts.push(`<b>${fmt(left / days)}</b>/day over ${days.toLocaleString()} day${days === 1 ? '' : 's'}`);
+    if (days && left > 0) parts.push(`<b>${fmt(left / days)}</b>/day over ${days.toLocaleString()} day${days === 1 ? '' : 's'}`);
     return { html: parts.join(' · '), past: false };
   }
   if (s.kind === 'milestone' && basis) {
@@ -5059,10 +5056,6 @@ function goalFormSummary(s, basis) {
   if (T != null && T > 0 && days) {
     if (s.kind !== 'milestone') parts.push(`<b>${fmt(T)}</b> in total`);
     parts.push(`<b>${fmt(T / days)}</b>/day over ${days.toLocaleString()} day${days === 1 ? '' : 's'}`);
-  } else if (!GOAL_ISO.test(s.deadline || '')) {
-    parts.push(s.amount > 0 ? 'Pick a deadline to see how it splits' : 'Enter an amount and a deadline');
-  } else if (!(s.amount > 0)) {
-    parts.push('Enter an amount');
   }
   return { html: parts.join(' · '), past: false };
 }
@@ -6982,6 +6975,9 @@ function renderDetailMetricChart(view) {
     setChartEmpty(canvasId, 'No data for this metric');
     return;
   }
+  // This chart is drawn with `new Chart`, not upsertChart, so it has to drop the
+  // message itself — or one unread milestone hides the chart of every one after it.
+  setChartEmpty(canvasId, null);
 
   // Cumulative is a shape, not a metric — it re-plots Time/Chars as a running
   // total. Speed opts out (see syncDetailMetricSeg).
@@ -7465,11 +7461,7 @@ function updateTextNote() {
   const note = document.getElementById('text-color-note');
   if (!note) return;
   const id = appSettings.text_color;
-  if (id !== 'custom') {
-    const t = TEXT_COLORS.find(x => x.id === id) || TEXT_COLORS[0];
-    note.textContent = `${t.name}. Labels and captions follow it.`;
-    return;
-  }
+  if (id !== 'custom') { note.textContent = ''; return; }
   const key = textModeKey(), text = textCustomPair(appSettings.text_custom)[key];
   const c = contrastRatio(text, MODE_CARD[key]);
   const modeName = key === 'dark' ? 'Dark' : 'Light';
@@ -8840,8 +8832,6 @@ function openMediaLengthModal(d) {
   const editing = d.user_char_count > 0;
   document.getElementById('media-length-title').textContent =
     editing ? 'Edit progress bar' : 'Add progress bar';
-  document.getElementById('media-length-sub').textContent =
-    `Total character count of this ${mediaNoun(d)}. Progress = chars you've read ÷ this total.`;
   const input = document.getElementById('media-length-input');
   input.value = editing ? d.user_char_count : '';
   document.getElementById('media-length-remove-btn').style.display = editing ? 'inline-flex' : 'none';
@@ -9501,8 +9491,7 @@ function buildWrappedSlides(d) {
     <div class="wr-kicker">Konseki Wrapped</div>
     <div class="wr-big wr-hero">${year ? d.period : `${wrMonthName(d.period)}<small>${d.period.slice(0, 4)}</small>`}</div>
     <div class="wr-lead">Your ${noun} in Japanese</div>
-    ${d.in_progress ? `<div class="wr-sub">So far — through ${escHtml(wrLongDate(d.through))}.</div>` : ''}
-    <div class="wr-note">Click, or press →, to go on</div>`);
+    ${d.in_progress ? `<div class="wr-sub">So far — through ${escHtml(wrLongDate(d.through))}.</div>` : ''}`);
 
   if (!(d.secs > 0) && !(d.chars > 0)) {
     add('dim', `<div class="wr-lead">Nothing logged in ${escHtml(wrPeriodLabel(d.period))}.</div>`);

@@ -938,6 +938,7 @@ select:focus { border-color: var(--accent); }
 .text-swatch.custom i { background: conic-gradient(#F0B4C4, #F2DDA4, #BFE3C6, #B9D0F5, #D6C6F5, #F0B4C4); }
 .text-swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .text-color-note { margin-top: 8px; font-size: 12px; }
+.text-color-note:empty { display: none; }
 .text-color-warn { color: var(--warn); }
 .milestone-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .milestone-name {
@@ -974,7 +975,9 @@ select:focus { border-color: var(--accent); }
   max-height: 46vh; overflow-y: auto;
   border: 1px solid var(--grid); border-radius: 8px; padding: 4px;
 }
+#epub-chapters-sub:empty { display: none; }
 #epub-chapters-legend { font-size: 11px; margin: 0 0 10px; line-height: 1.5; }
+#epub-chapters-dialog a { color: var(--accent); }
 #epub-chapters-length {
   font-size: 12px; margin: 8px 0 0; text-align: right;
   font-variant-numeric: tabular-nums;
@@ -1215,6 +1218,8 @@ select:focus { border-color: var(--accent); }
   margin-top: 14px; padding: 10px 12px; border-radius: 8px; background: var(--inset);
   font-size: 12.5px; color: var(--dim); font-variant-numeric: tabular-nums; min-height: 38px;
 }
+/* Hidden, not removed, so the dialog keeps its height as the line fills in. */
+.goal-dlg-summary:empty { visibility: hidden; }
 .goal-dlg-summary b { color: var(--text); font-weight: 600; }
 .goal-dlg-summary.is-past { color: var(--warn); }
 .goal-dlg-opts { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; margin-top: 12px; font-size: 12px; color: var(--dim); }
@@ -1291,16 +1296,13 @@ span.flatpickr-weekday { color: var(--dim) !important; background: var(--card) !
 .numInputWrapper span.arrowDown:after { border-top-color: var(--dim) !important; }
 
 /* ── Catalog ─────────────────────────────────────────────────────────────── */
-.catalog-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin: 0 0 18px; }
-.catalog-intro { max-width: 62ch; line-height: 1.55; }
-.catalog-hero { flex-shrink: 0; text-align: right; }
+.catalog-hero { margin: 0 0 18px; }
 .catalog-hero-num {
   font-family: var(--font-display); font-size: 40px; font-weight: 500;
   line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums;
 }
 .catalog-hero-label { margin-left: 6px; font-size: 15px; font-weight: 500; }
 .catalog-hero-sub { font-size: 12px; color: var(--dim); margin-top: 6px; }
-@media (max-width: 1000px) { .catalog-top { flex-direction: column; align-items: flex-start; gap: 14px; } .catalog-hero { text-align: left; } }
 
 .catalog-table { width: 100%; border-collapse: collapse; }
 .catalog-table th {
@@ -1722,7 +1724,6 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
 
 /* Today's goals: one row per goal, today's progress against its daily share.
    Slate while short of it, green once it's in (same colours as the goal cards). */
-.dash-tile-head > .dash-goals-note { color: var(--dim); font-size: 11.5px; }
 .dash-goal-row { padding: 9px 0; cursor: pointer; }
 .dash-goal-row + .dash-goal-row { border-top: 1px solid var(--grid); }
 .dash-goal-row:hover .dash-goal-name { color: var(--accent); }
@@ -1847,17 +1848,20 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
 .tl-foot span i { width: 11px; height: 11px; border-radius: 2px; }
 .tl-foot .btn { margin-left: auto; }
 
-/* Reading speed by title: the timeline's rows with a box plot in the track. The
-   track is as tall as the row so its gridlines run on from one to the next. */
+/* Reading speed by title: the timeline's rows with a box plot in the track, over
+   one set of gridlines. The lines here are borders, not thin boxes: at 125% and
+   other display scales a 2px box lands as two screen pixels or three depending on
+   where it falls, while a border is always rounded to the same whole number. */
+#speed-dist { position: relative; }
 #speed-dist .tl-axis .tl-track span { transform: translateX(-50%); }
-.spd-track {
-  position: relative; height: 26px;
-  background: repeating-linear-gradient(to right, var(--grid) 0 1px, transparent 1px calc((100% - 1px) / var(--ticks)));
-}
+.spd-lines { position: absolute; top: 18px; left: 0; right: 0; pointer-events: none; }
+.spd-lines div { position: relative; grid-column: 2; height: 100%; }
+.spd-lines i { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid); }
+.spd-track { position: relative; height: 26px; }
 .spd-track i { position: absolute; }
 .spd-range { top: 11px; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--c) 32%, var(--card)); }
 .spd-box   { top: 6px; height: 14px; border-radius: 3px; background: color-mix(in srgb, var(--c) 68%, var(--card)); }
-.spd-mid   { top: 6px; height: 14px; width: 2px; margin-left: -1px; background: var(--text); }
+.spd-mid   { top: 6px; height: 14px; margin-left: -1px; border-left: 2px solid var(--text); }
 
 /* The key under What you were reading. */
 .st-key { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 10px -8px 0; }
@@ -1888,6 +1892,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
 #page-goals .btn-seg { background: transparent; border: 1px solid var(--grid); color: var(--text); }
 .empty-lead { max-width: 52ch; padding: 40px 0; }
 .empty-lead b { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; }
+.empty-lead b + .btn { margin-top: 10px; }
 .empty-lead p { margin-bottom: 14px; color: var(--dim); font-size: 13px; line-height: 1.55; }
 #page-goals .btn-seg.active { background: var(--seg-on); }
 
@@ -1981,8 +1986,7 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
 .wr-progress span.on   { background: var(--wr-hue); }
 .wr-bar { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
 .wr-bar select { width: auto; min-width: 150px; padding: 5px 10px; font-size: 12px; }
-.wr-hint { margin-left: auto; font-size: 11px; }
-.wr-close { background: none; border: 0; color: var(--dim); font-size: 16px; line-height: 1;
+.wr-close { margin-left: auto; background: none; border: 0; color: var(--dim); font-size: 16px; line-height: 1;
             cursor: pointer; padding: 7px 9px; border-radius: 8px; }
 .wr-close:hover { color: var(--text); background: var(--hover); }
 
@@ -2014,7 +2018,6 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
 .wr-sub { font-size: 15px; color: var(--dim); line-height: 1.65; max-width: 600px; }
 .wr-sub b { color: var(--text); font-weight: 600; }
 .wr-sub + .wr-sub { margin-top: 4px; }
-.wr-note { font-size: 12px; color: var(--muted); margin-top: 18px; }
 .wr-delta { display: inline-flex; align-items: center; gap: 6px; margin-top: 18px;
             padding: 6px 14px; border-radius: 999px; background: var(--inset);
             font-size: 13px; color: var(--dim); }
@@ -2148,8 +2151,6 @@ h2 { font-size: 13px; font-weight: 600; margin: 24px 0 10px; }
   .wr-nav-next { right: 10px; }
   .wr-card-grid { grid-template-columns: repeat(2, 1fr); }
   .wr-pair { gap: 36px; }
-  .wr-hint { display: none; }
-  .wr-close { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .wr-slide, .wr-fill, .wr-title { transition: none; }

@@ -736,9 +736,9 @@ const past = sm({ kind: 'milestone', amount: 1000 * H }, basis);
 check('a milestone behind you warns', past.past, true);
 check('and says so', past.html, "You're at <b>1203h</b> — already past that milestone");
 check('a milestone waits for its basis', sm({ kind: 'milestone', amount: 2000 * H }, null).html, '');
-check('no deadline asks for one', sm({ deadline: '' }, null).html, 'Pick a deadline to see how it splits');
-check('nothing typed asks for both', sm({ deadline: '', amount: null }, null).html, 'Enter an amount and a deadline');
-check('no amount asks for one', sm({ amount: null }, null).html, 'Enter an amount');
+check('no deadline says nothing yet', sm({ deadline: '' }, null).html, '');
+check('nor does an empty form', sm({ deadline: '', amount: null }, null).html, '');
+check('nor does a missing amount', sm({ amount: null }, null).html, '');
 check('chars format as chars',
       sm({ metric: 'chars_read', kind: 'milestone', amount: 2e7, deadline: '2026-12-19' },
          { baseline: 9e6, lifetime: 9.5e6 }).html,
@@ -762,8 +762,8 @@ const tb = { baseline: 40000, lifetime: 45000, length: 100000, completed: false 
 check('splits what was left at the start, today included', P.goalFormSummary(ts(), tb).html,
       '<b>45.0k</b> of <b>100.0k</b> characters read · <b>6.0k</b>/day over 10 days');
 check('with no deadline it still says where you are', P.goalFormSummary(ts({ deadline: '' }), tb).html,
-      '<b>45.0k</b> of <b>100.0k</b> characters read · Pick a deadline to see how it splits');
-check('no title picked asks for one', P.goalFormSummary(ts({ title: '' }), null).html.startsWith('Pick a title'), true);
+      '<b>45.0k</b> of <b>100.0k</b> characters read');
+check('no title picked says which ones are listed', P.goalFormSummary(ts({ title: '' }), null).html.includes('known length'), true);
 check('nothing to pick says what a title needs',
       P.goalFormSummary(ts({ title: '', noTitles: true }), null).html.includes('known length'), true);
 check('a finished title says so', P.goalFormSummary(ts(), { ...tb, completed: true, lifetime: 92000 }).html,
@@ -1105,7 +1105,10 @@ check('an empty day is a plain zero', P.fmtSharePct(0), '0.0');
 let pctChart = null;
 const pctBtns = ['time', 'chars', 'speed', 'percent']
   .map(m => ({ dataset: { metric: m }, style: {}, disabled: false, classList: { toggle: noop } }));
-const pctCanvas = { dataset: {}, setAttribute: noop, getContext: () => ({}) };
+// The card around the canvas, holding the "no data" message when there is one.
+const pctWrap = { msg: null, querySelector() { return this.msg; },
+                  appendChild(el) { this.msg = el; el.remove = () => { this.msg = null; }; } };
+const pctCanvas = { dataset: {}, style: {}, closest: () => pctWrap, setAttribute: noop, getContext: () => ({}) };
 sandbox.document.getElementById = id =>
   id === 'pct-canvas' ? pctCanvas
   : id === 'pct-seg' ? { querySelectorAll: () => pctBtns } : null;
@@ -1143,6 +1146,20 @@ pc = renderPct(0, 'percent');
 check('no bar: the Percent button hides',     pctBtn.style.display, 'none');
 check('and the view falls back to Time',      P.detailMetric, 'time');
 check('so the chart plots minutes again',     pc && pc.data.datasets[0].data.join(' '), '60 30 60');
+
+// One canvas serves every milestone (and one every title), so the message an
+// unread one leaves has to go when the next is drawn. It used to stay, hiding
+// the chart of every milestone opened after it.
+const realCreate = sandbox.document.createElement;
+sandbox.document.createElement = () => ({});
+P.detailChartCfg.pct.daily = [];
+P.renderDetailMetricChart('pct');
+check('an unread milestone says so', pctWrap.msg && pctWrap.msg.textContent, 'No session data yet');
+check('and hides its chart', pctCanvas.style.visibility, 'hidden');
+sandbox.document.createElement = realCreate;
+renderPct(0, 'time');
+check('the next one with reading drops the message', pctWrap.msg, null);
+check('and shows its chart', pctCanvas.style.visibility, '');
 
 // --- the series Percent view fills the series bar ----------------------------
 // No single length: each book weighs in at its share of the series length (L =

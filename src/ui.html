@@ -126,7 +126,7 @@
           <div class="session-list" id="today-sessions"></div>
         </section>
         <section class="dash-tile dash-goals">
-          <div class="dash-tile-head"><h2>Today's goals</h2><span class="dash-goals-note">daily share</span></div>
+          <h2>Today's goals</h2>
           <div id="dash-goals"></div>
         </section>
         <section class="dash-tile dash-week">
@@ -172,11 +172,11 @@
             </div>
           </div>
           <div class="chip-row" id="log-dur-chips">
-            <button type="button" class="pill" data-min="15" onclick="setLogMinutes(15)">15m</button>
+            <button type="button" class="pill" data-min="10" onclick="setLogMinutes(10)">10m</button>
+            <button type="button" class="pill" data-min="20" onclick="setLogMinutes(20)">20m</button>
             <button type="button" class="pill" data-min="30" onclick="setLogMinutes(30)">30m</button>
-            <button type="button" class="pill" data-min="45" onclick="setLogMinutes(45)">45m</button>
+            <button type="button" class="pill" data-min="40" onclick="setLogMinutes(40)">40m</button>
             <button type="button" class="pill" data-min="60" onclick="setLogMinutes(60)">1h</button>
-            <button type="button" class="pill" data-min="90" onclick="setLogMinutes(90)">1h 30m</button>
           </div>
           <div id="log-recent" class="recent-chips" style="display:none"></div>
           <div class="log-row log-row-3">
@@ -744,9 +744,6 @@
             <span class="muted" id="shelf-count"></span>
           </div>
         </div>
-        <p class="muted" style="margin:0 0 14px">Titles you're partway through, most recently read first.
-          Time left uses your speed over the last 7 days you read that title.</p>
-
         <div id="shelf-list" class="shelf-list"></div>
         <div style="height:32px"></div>
       </div>
@@ -764,8 +761,6 @@
             <span class="muted" id="toread-count"></span>
           </div>
         </div>
-        <p class="muted" style="margin:0 0 14px">Media you mean to start. Remove an entry once you begin it.</p>
-
         <div class="toread-tabs-bar">
           <div class="seg" id="toread-tabs"></div>
           <button class="btn btn-outline btn-sm toread-cat-op" onclick="addToReadCategory()" title="Add a category" aria-label="Add a category"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -795,18 +790,12 @@
         <button class="btn btn-primary btn-sm" onclick="addCatalogRow()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>Add entry</button>
       </div>
 
-      <div class="catalog-top">
-        <p class="muted catalog-intro">
-          Everything you've read, counted in books. Titles from the tracker add themselves
-          and grow as you read; add anything else by hand. Nothing here changes your stats.
-        </p>
-        <div class="catalog-hero">
-          <div class="catalog-hero-main">
-            <span class="catalog-hero-num" id="catalog-books">0.0</span>
-            <span class="catalog-hero-label">books read</span>
-          </div>
-          <div class="catalog-hero-sub">1 book = 100,000 characters or 7 manga volumes</div>
+      <div class="catalog-hero">
+        <div class="catalog-hero-main">
+          <span class="catalog-hero-num" id="catalog-books">0.0</span>
+          <span class="catalog-hero-label">books read</span>
         </div>
+        <div class="catalog-hero-sub">1 book = 100,000 characters or 7 manga volumes</div>
       </div>
 
       <table class="catalog-table" id="catalog-table">
@@ -849,10 +838,10 @@
         <div class="card">
           <div class="set-head">
             <h3>GameSentenceMiner</h3>
-            <p class="muted">Where to read your GSM stats from. The default is http://localhost:7275/api/stats.</p>
           </div>
           <div class="settings-row">
-            <input type="text" id="gsm-url" class="url-input" value="http://localhost:7275/api/stats" onchange="saveSettings()">
+            <input type="text" id="gsm-url" class="url-input" value="http://localhost:7275/api/stats"
+                   placeholder="http://localhost:7275/api/stats" aria-label="GSM stats address" onchange="saveSettings()">
             <button class="btn btn-outline btn-sm" onclick="doTestGSM()">Test connection</button>
           </div>
           <div class="feedback" id="gsm-status" style="margin-top:8px"></div>
@@ -897,7 +886,7 @@
             <label for="daily-target">Daily time target (minutes)</label>
             <input type="number" id="daily-target" min="0" max="1440" placeholder="e.g. 180" onchange="saveDailyTarget()">
           </div>
-          <p class="muted" style="margin-top:2px">The dashboard ring fills toward this. Leave it empty to show today's activity mix instead.</p>
+          <p class="muted" style="margin-top:2px">Leave empty and the dashboard ring shows today's activity mix instead.</p>
         </div>
       </div>
 
@@ -907,7 +896,6 @@
         <div class="card">
           <div class="set-head">
             <h3>Activity categories</h3>
-            <p class="muted">Add your own activity categories alongside the built-in ones.</p>
           </div>
           <div class="pill-group" id="custom-cat-list" style="margin-bottom:14px"></div>
           <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end">
@@ -953,9 +941,7 @@
             <span>Accept syncs from other devices on this network</span>
           </label>
           <p class="muted" style="margin:6px 0 0;line-height:1.6">
-            Off by default — the tracker only listens to this computer. Turn it on to sync
-            ッツ Reader, the extension, your phone or your e-reader over wifi, using the host
-            address above. <strong>Restart Konseki</strong> to apply.
+            <strong>Restart Konseki</strong> to apply.
             Home network only — the token is the only thing protecting this, so never
             forward the port to the internet.
           </p>
@@ -1008,7 +994,6 @@
         <div class="card">
           <div class="set-head">
             <h3>Advanced</h3>
-            <p class="muted">For power users. Defaults are fine for most setups.</p>
           </div>
 
           <label class="set-sub">GSM pull debounce</label>
@@ -1055,9 +1040,6 @@
         </div>
 
         <div class="page-header"><h1>First-time setup</h1></div>
-        <p class="muted" style="margin:6px 0 20px;line-height:1.6">
-          Bring your existing immersion data into the tracker. Each section is independent — use whichever ones apply to you.
-        </p>
 
         <!-- CSV -->
         <div class="settings-section">
@@ -1078,8 +1060,7 @@
           <div class="card">
             <div class="set-head">
               <h3>GameSentenceMiner history</h3>
-              <p class="muted">Reads GSM's local database directly to pull authoritative per-day chars and reading time for every game you've played. Per game:
-              <strong>Track</strong> includes the game in the import; <strong>Count as time</strong> sets whether new rows count toward your time stats. Existing rows in your tracker keep whatever state they already have — the import never silently changes that.</p>
+              <p class="muted"><strong>Track</strong> includes the game in the import; <strong>Count as time</strong> sets whether new rows count toward your time stats. Existing rows in your tracker keep whatever state they already have — the import never silently changes that.</p>
             </div>
             <p class="muted" style="font-size:11px;margin-bottom:12px">Reading from: <span id="gsm-db-path" style="font-family:monospace">…</span></p>
             <div id="gsm-anomalies-banner" style="margin-bottom:12px"></div>
@@ -1100,7 +1081,6 @@
           <div class="card">
             <div class="set-head">
               <h3>ッツ Reader history</h3>
-              <p class="muted">ッツ Reader can export all of your stats as a zip file.</p>
             </div>
             <ol class="muted" style="margin:0 0 14px 18px;line-height:1.7">
               <li>Open ッツ Reader and go to the <strong>Statistics</strong> page.</li>
@@ -1151,7 +1131,6 @@
       <div class="settings-section" style="margin-top:20px">
         <div class="card">
           <h3>Console</h3>
-          <p class="muted" style="margin-bottom:10px">Log output from this run. [py] = backend, [js] = UI.</p>
           <div class="settings-row" style="margin:0 0 10px">
             <button class="btn btn-outline btn-sm" onclick="refreshDevLogs()">Refresh</button>
             <button class="btn btn-outline btn-sm" onclick="clearDevLogs()">Clear</button>
@@ -1164,7 +1143,6 @@
       <div class="settings-section">
         <div class="card">
           <h3>Notes</h3>
-          <p class="muted" style="margin-bottom:10px">Quick scratchpad for bugs and ideas.</p>
           <div class="dev-tabs-bar">
             <div class="seg" id="dev-note-tabs"></div>
             <button class="btn btn-outline btn-sm dev-tab-op" onclick="addDevTab()" title="Add a tab" aria-label="Add a tab"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg></button>
@@ -1400,7 +1378,6 @@
 
     <!-- Manual pane ─────────────────────────────────────────────────────── -->
     <div class="add-media-pane" id="add-media-pane-manual">
-      <p class="muted" style="margin:0 0 16px;font-size:12px">Manually add a title you track by hand, with an initial logged session.</p>
       <div class="form-group">
         <label>Title / media</label>
         <input type="text" id="add-media-title" placeholder="e.g. ある小説のタイトル">
@@ -1442,7 +1419,6 @@
 
     <!-- Epub import pane ────────────────────────────────────────────────── -->
     <div class="add-media-pane" id="add-media-pane-epub" style="display:none">
-      <p class="muted" style="margin:0 0 16px;font-size:12px">Import a book from its <code>.epub</code> — pulls the title, cover and length, then lets you adjust everything before adding.</p>
       <div class="form-group">
         <label>EPUB file</label>
         <button class="btn btn-outline btn-sm" type="button" onclick="pickEpubImportFile()">Choose .epub file…</button>
@@ -1463,7 +1439,6 @@
             <div class="form-group">
               <label>Book length — total characters</label>
               <input type="number" id="add-epub-chars" min="0" step="1">
-              <div class="muted" style="font-size:11px;margin-top:4px">Sets the completion-bar length. Leave 0 for none.</div>
             </div>
           </div>
         </div>
@@ -1486,7 +1461,6 @@
             <input type="text" id="add-epub-date">
           </div>
         </div>
-        <div class="muted" id="add-epub-hint" style="font-size:11px;margin:-6px 0 6px">Leave time at 0 to just add the book to your library — you can log reading later.</div>
       </div>
 
       <div class="feedback" id="add-epub-feedback"></div>
@@ -1535,8 +1509,7 @@
 <!-- ── Media length (custom progress bar) modal ────────────────────────── -->
 <div id="media-length-overlay" style="display:none">
   <div id="media-length-dialog" class="card">
-    <h2 id="media-length-title" style="margin:0 0 6px">Add progress bar</h2>
-    <p class="muted" id="media-length-sub" style="font-size:12px;margin:0 0 14px"></p>
+    <h2 id="media-length-title" style="margin:0 0 14px">Add progress bar</h2>
     <label style="font-size:12px;color:var(--dim)">Total length (characters)
       <input id="media-length-input" type="number" min="0" step="1" placeholder="e.g. 1200000" />
     </label>
@@ -1553,7 +1526,7 @@
 <!-- ── EPUB chapters → milestones checklist ────────────────────────────── -->
 <div id="epub-chapters-overlay" style="display:none">
   <div id="epub-chapters-dialog" class="card">
-    <h2 style="margin:0 0 4px">Import chapters as milestones</h2>
+    <h2 style="margin:0 0 8px">Import chapters as milestones</h2>
     <p class="muted" id="epub-chapters-sub" style="font-size:12px;margin:0 0 12px"></p>
     <p class="muted" id="epub-chapters-legend">
       Click a row to change it: <b>✓</b> chapter · <b>↰</b> merge into previous ·
@@ -1588,7 +1561,6 @@
         <button class="seg-btn"        data-kind="month" onclick="setWrappedKind('month')">Month</button>
       </div>
       <select id="wr-period" onchange="loadWrapped(this.value)"></select>
-      <span class="wr-hint muted">← → to move · Esc to close</span>
       <button class="wr-close" onclick="closeWrapped()" title="Close (Esc)" aria-label="Close">✕</button>
     </div>
   </div>

@@ -4581,8 +4581,8 @@ def _attach_daily_milestone_split(daily, milestones):
     same axis db_get_milestone_detail slices on — so a day's secs split matches
     the milestone view. CHARS on timed days follow that time split (scaled by the
     minute-overlap fraction, exactly like the milestone view); a day with chars
-    but no time is placed whole by its cumulative-char position (start_chars/
-    end_chars) so its chars don't vanish from the stacked chars bar. Each metric's
+    but no time is split by characters instead (_untimed_chars), also like the
+    milestone view, so its chars don't vanish from the stacked chars bar. Each metric's
     segments sum to that day's flat total. '_uncovered' holds the remainder
     outside every milestone — the title's accent region on the progress bar.
 
@@ -4622,9 +4622,14 @@ def _attach_daily_milestone_split(daily, milestones):
             if unc > 1e-9:
                 _add("_uncovered", chars=dchars * (unc / smin), secs=unc * 60.0)
         elif dchars > 0:
-            mid_pos = (bch + ach) / 2.0
-            placed  = next((mid for mid, sc, ec in chrs if sc <= mid_pos < ec), None)
-            _add(placed if placed is not None else "_uncovered", chars=float(dchars))
+            covered = 0.0
+            for mid, sc, ec in chrs:
+                ov = _untimed_chars(bch, ach, sc, ec)
+                if ov > 0:
+                    _add(mid, chars=ov)
+                    covered += ov
+            if dchars - covered >= 0.5:
+                _add("_uncovered", chars=dchars - covered)
 
         d["by_milestone"] = by
 
@@ -4817,17 +4822,33 @@ def _resolve_milestone_bounds_chars(milestones_rows, walk, total_min, total_char
     return result
 
 
-def _slice_totals(walk, start_min, end_min):
-    """Compute pro-rata (chars, seconds) totals for the minute range
-    [start_min, end_min] over the given session walk."""
+def _untimed_chars(before_chars, after_chars, start_chars, end_chars):
+    """How many of a no-time day's characters fall inside a milestone's
+    [start_chars, end_chars].
+
+    Milestones are sliced on the minutes axis, where a day with characters but no
+    time (a GSM or ttsu day that came in without any) has no width, so slicing it
+    by minutes drops it from every milestone. It is split by characters instead.
+    The list totals, the milestone page and the title page's split chart all go
+    through here so they agree. Under half a character is a rounding leftover."""
+    ov = min(end_chars, after_chars) - max(start_chars, before_chars)
+    return ov if ov >= 0.5 else 0.0
+
+
+def _slice_totals(walk, start_min, end_min, start_chars, end_chars):
+    """Compute pro-rata (chars, seconds) totals for a milestone over the given
+    session walk: by minutes on days with time, by characters on days without."""
     total_chars = 0.0
     total_secs  = 0.0
     for s in walk:
+        if s["minutes"] <= 0:
+            total_chars += _untimed_chars(s["before_chars"], s["after_chars"],
+                                          start_chars, end_chars)
+            continue
         overlap = max(0.0, min(end_min, s["after_min"]) - max(start_min, s["before_min"]))
         if overlap <= 0:
             continue
-        frac = overlap / s["minutes"] if s["minutes"] > 0 else 0.0
-        total_chars += s["chars"] * frac
+        total_chars += s["chars"] * (overlap / s["minutes"])
         total_secs  += overlap * 60.0
     return int(round(total_chars)), total_secs
 
@@ -4849,7 +4870,7 @@ def db_list_milestones(title):
         mid, name, unit, sv, ev, pos, color = r
         sm, em = bounds.get(mid, (0.0, 0.0))
         sc, ec = bounds_chars.get(mid, (0.0, 0.0))
-        tc, ts = _slice_totals(walk, sm, em)
+        tc, ts = _slice_totals(walk, sm, em, sc, ec)
         out.append({
             "id":          mid,
             "title":       title,
@@ -4883,6 +4904,20 @@ def _milestones_overlap(bounds_map, tol=0.01):
     return None
 
 
+def _untimed_overlap(bounds_chars, walk):
+    """Same answer as _milestones_overlap for days with no time, which the minutes
+    axis can't see: two milestones claiming the same no-time characters would
+    count them twice."""
+    items = sorted(bounds_chars.items(), key=lambda kv: kv[1])
+    for (a, (_, end_a)), (b, (start_b, end_b)) in zip(items, items[1:]):
+        shared = sum(_untimed_chars(s["before_chars"], s["after_chars"],
+                                    start_b, min(end_a, end_b))
+                     for s in walk if s["minutes"] <= 0)
+        if shared > 1:
+            return (a, b)
+    return None
+
+
 def db_get_milestone(milestone_id):
     """Return the milestone row + resolved bounds + parent title."""
     r = _q1("""SELECT id, title, name, unit, start_val, end_val, position, color
@@ -4895,10 +4930,13 @@ def db_get_milestone(milestone_id):
                      FROM milestones WHERE title=? ORDER BY position ASC, id ASC""", title)
     bounds = _resolve_milestone_bounds(all_rows, walk, total_min, total_chars)
     sm, em = bounds.get(mid, (0.0, 0.0))
+    sc, ec = _resolve_milestone_bounds_chars(
+        all_rows, walk, total_min, total_chars).get(mid, (0.0, 0.0))
     return {
         "id": mid, "title": title, "name": name, "unit": unit,
         "start_val": sv, "end_val": ev, "position": pos,
         "start_min": sm, "end_min": em,
+        "start_chars": sc, "end_chars": ec,
         "color": _norm_milestone_color(color, pos),
     }
 
@@ -4906,7 +4944,8 @@ def db_get_milestone(milestone_id):
 def db_get_milestone_detail(milestone_id):
     """Return media-detail-shaped dict for the slice of sessions inside this
     milestone. Sessions straddling a boundary are pro-rata split: chars are
-    scaled by time-fraction (equivalent to using per-session read speed)."""
+    scaled by time-fraction (equivalent to using per-session read speed), or by
+    characters on a day with no time (_untimed_chars)."""
     base = db_get_milestone(milestone_id)
     if not base:
         return None
@@ -4917,17 +4956,23 @@ def db_get_milestone_detail(milestone_id):
     start_min, end_min = base["start_min"], base["end_min"]
 
     sliced_daily = []
-    cum_min = 0.0
+    cum_min, cum_chars = 0.0, 0
     for d in parent["daily"]:
-        session_min = (d["seconds"] or 0) / 60.0
-        before_min  = cum_min
-        after_min   = cum_min + session_min
-        cum_min     = after_min
+        session_min  = (d["seconds"] or 0) / 60.0
+        before_min   = cum_min
+        after_min    = cum_min + session_min
+        cum_min      = after_min
+        before_chars = cum_chars
+        cum_chars   += d["chars"] or 0
 
         overlap_min = max(0.0, min(end_min, after_min) - max(start_min, before_min))
-        if overlap_min <= 0:
+        if session_min > 0:
+            frac = overlap_min / session_min
+        else:
+            frac = (_untimed_chars(before_chars, cum_chars, base["start_chars"], base["end_chars"])
+                    / d["chars"]) if d["chars"] else 0.0
+        if frac <= 0:
             continue
-        frac = (overlap_min / session_min) if session_min > 0 else 0.0
         sliced_daily.append({
             "date":      d["date"],
             "chars":     int(round((d["chars"] or 0) * frac)),
@@ -4986,7 +5031,8 @@ def _validate_milestone_disjoint(title, candidate_id=None, candidate=None):
         return None
     walk, total_min, total_chars = _build_session_walk(title)
     bounds = _resolve_milestone_bounds(rows, walk, total_min, total_chars)
-    bad = _milestones_overlap(bounds)
+    bad = _milestones_overlap(bounds) or _untimed_overlap(
+        _resolve_milestone_bounds_chars(rows, walk, total_min, total_chars), walk)
     if bad:
         return f"Milestones would overlap (ids {bad[0]} and {bad[1]})"
     return None
